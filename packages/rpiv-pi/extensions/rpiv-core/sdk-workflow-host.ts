@@ -54,10 +54,12 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { parseModelKey } from "@juicesharp/rpiv-config";
 import type { ModelSelection, WorkflowHostContext, WorkflowSessionContext } from "@juicesharp/rpiv-workflow";
+import { buildExtensionSourceCatalog } from "./agent-enablement.ts";
 import { armBashWatchdog, type BashWatchdog } from "./bash-timeout.ts";
 import { createLaneRelayUiContext } from "./lane-relay-ui.ts";
 import { createLaneSessionView } from "./lane-streaming.ts";
 import { harvestToolDefs } from "./lane-tool-defs.ts";
+import { installedExtensionSources } from "./package-checks.ts";
 import { childModelServices } from "./pi-compat.ts";
 import {
 	captureFinalSnapshot,
@@ -66,6 +68,7 @@ import {
 	setCurrentSession,
 	setLaneSessionFile,
 } from "./run-lane-registry.ts";
+import { getCapturedLoadedSources } from "./session-capture.ts";
 import { recordSubagentCompletion } from "./subagent-usage.ts";
 
 /**
@@ -244,6 +247,11 @@ export class SdkWorkflowHost implements WorkflowHostContext {
 	readonly hasUI: boolean;
 	readonly maxConcurrency: number;
 
+	/** name → source catalog, built once per host — settings do not change mid-run. */
+	private catalog?: Map<string, string>;
+	/** Grant names already warned about — one warn per uninstalled name, not one per spawn. */
+	private readonly warnedGrants = new Set<string>();
+
 	constructor(private readonly deps: SdkWorkflowHostDeps) {
 		this.cwd = deps.cwd;
 		this.hasUI = deps.live.hasUI;
@@ -268,6 +276,7 @@ export class SdkWorkflowHost implements WorkflowHostContext {
 	spawnChild<T>(options: {
 		prompt: string;
 		model?: ModelSelection;
+		extensions?: readonly string[];
 		signal?: AbortSignal;
 		reattach?: { sessionFile: string };
 		fork?: { sessionFile: string };
@@ -290,6 +299,7 @@ export class SdkWorkflowHost implements WorkflowHostContext {
 		options: {
 			prompt: string;
 			model?: ModelSelection;
+			extensions?: readonly string[];
 			signal?: AbortSignal;
 			reattach?: { sessionFile: string };
 			fork?: { sessionFile: string };
@@ -304,7 +314,7 @@ export class SdkWorkflowHost implements WorkflowHostContext {
 		// Resolve BEFORE any session exists, so an unresolvable key costs nothing.
 		const model = this.resolveModelKey(options.model?.model);
 		const childEventBus = createEventBus();
-		const resourceLoader = await this.buildChildResourceLoader(childEventBus);
+		const resourceLoader = await this.buildChildResourceLoader(childEventBus, options.extensions);
 		const { session } = await createAgentSession({
 			cwd: this.cwd,
 			// Borrow ONLY the launcher's model services (its runtime on Pi ≥ 0.80.8,
@@ -411,12 +421,20 @@ export class SdkWorkflowHost implements WorkflowHostContext {
 	 * `LoadExtensionsResult` carries a shared `runtime`, so reusing one loader
 	 * across concurrent children would cross-wire their extension runtimes.
 	 */
-	private async buildChildResourceLoader(eventBus: EventBus): Promise<DefaultResourceLoader> {
+	private async buildChildResourceLoader(
+		eventBus: EventBus,
+		extensions?: readonly string[],
+	): Promise<DefaultResourceLoader> {
 		const agentDir = getAgentDir();
 		const resourceLoader = new DefaultResourceLoader({
 			cwd: this.cwd,
 			agentDir,
 			settingsManager: SettingsManager.create(this.cwd, agentDir),
+			// Declared grant (models.json `defaults.extensions` ∪ `skills.<name>.extensions`).
+			// `additionalExtensionPaths` is the ONLY add mechanism: `extensionsOverride` runs
+			// AFTER discovery and can filter, never supply. The denylist still applies to
+			// these extra loads.
+			additionalExtensionPaths: this.resolveGrantSources(extensions),
 			extensionsOverride: withoutAmbientExtensions,
 			// A PER-CHILD eventBus: the resource loader stores this (`this.eventBus`),
 			// hands it to every loaded extension factory (`loadExtensionFromFactory(…, eventBus)`
@@ -428,6 +446,34 @@ export class SdkWorkflowHost implements WorkflowHostContext {
 		});
 		await resourceLoader.reload();
 		return resourceLoader;
+	}
+
+	/** name → source catalog, built once per host — settings do not change mid-run. */
+	private grantCatalog(): Map<string, string> {
+		this.catalog ??= buildExtensionSourceCatalog(installedExtensionSources(getCapturedLoadedSources()));
+		return this.catalog;
+	}
+
+	/** Map granted names to loadable sources; drop (and warn ONCE per name about) a
+	 *  name that is not installed, so a typo cannot abort a run. */
+	private resolveGrantSources(extensions: readonly string[] | undefined): string[] {
+		if (extensions === undefined || extensions.length === 0) return [];
+		const catalog = this.grantCatalog();
+		const sources: string[] = [];
+		for (const name of extensions) {
+			const source = catalog.get(name.toLowerCase());
+			if (source === undefined) {
+				if (!this.warnedGrants.has(name)) {
+					this.warnedGrants.add(name);
+					console.warn(
+						`[rpiv-pi] models.json: extension "${name}" is granted to a workflow child session but is not installed — the grant is skipped`,
+					);
+				}
+				continue;
+			}
+			if (!sources.includes(source)) sources.push(source);
+		}
+		return sources;
 	}
 
 	/**

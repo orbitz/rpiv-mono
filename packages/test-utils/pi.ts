@@ -27,6 +27,7 @@ type MockWorkflowCtx = ExtensionCommandContext & WorkflowHostContext;
 interface MockSpawnChildOptions<T = void> {
 	prompt: string;
 	model?: ModelSelection;
+	extensions?: readonly string[];
 	signal?: AbortSignal;
 	reattach?: { sessionFile: string };
 	fork?: { sessionFile: string };

@@ -118,6 +118,22 @@ vi.mock("@earendil-works/pi-coding-agent", async (importOriginal) => {
 	};
 });
 
+// The child-grant catalog's settings leg is injected (not read from disk): the
+// test seeds `SOURCES_SLOT` and package-checks' `installedExtensionSources`
+// returns it. Unset slot ⇒ the REAL function (which reads nothing here — the
+// mocked getAgentDir points at /agent).
+vi.mock("./package-checks.ts", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("./package-checks.ts")>();
+	return {
+		...actual,
+		installedExtensionSources: (loaded?: import("./package-checks.ts").LoadedSiblingSources) => {
+			const injected = Reflect.get(globalThis, SOURCES_SLOT);
+			return Array.isArray(injected) ? (injected as string[]) : actual.installedExtensionSources(loaded);
+		},
+	};
+});
+const SOURCES_SLOT = Symbol.for("rpiv-test:grant-sources");
+
 import { __resetLaneToolDefs, getCachedToolDef } from "./lane-tool-defs.ts";
 import {
 	__resetRunLaneRegistry,
@@ -652,6 +668,55 @@ describe("child extension filtering (A)", () => {
 			runtime: {},
 		});
 		expect(out.extensions.map((e) => e.path)).toEqual(["rpiv-todo/i.ts"]);
+	});
+});
+
+// ---------------------------------------------------------------------------
+// Child extension grants — a declared grant reaches the child loader through
+// `additionalExtensionPaths`; an uninstalled name is dropped with ONE warn.
+// ---------------------------------------------------------------------------
+
+describe("child extension grants (additionalExtensionPaths)", () => {
+	beforeEach(() => {
+		Reflect.deleteProperty(globalThis, SOURCES_SLOT);
+	});
+	afterEach(() => {
+		Reflect.deleteProperty(globalThis, SOURCES_SLOT);
+	});
+
+	it("maps a granted name onto its settings spec source and drops an uninstalled name with one warn", async () => {
+		Reflect.set(globalThis, SOURCES_SLOT, ["npm:pi-loop-police@1.14.1"]);
+		const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const { deps } = makeDeps();
+		const host = new SdkWorkflowHost(deps);
+
+		await host.spawnChild({
+			prompt: "p",
+			extensions: ["pi-loop-police", "not-installed"],
+			withSession: async () => undefined,
+		});
+		await host.spawnChild({
+			prompt: "p",
+			extensions: ["pi-loop-police", "not-installed"],
+			withSession: async () => undefined,
+		});
+
+		// Granted name → the settings spec (version-pinned); uninstalled name dropped.
+		expect(resourceLoaders[0].opts.additionalExtensionPaths).toEqual(["npm:pi-loop-police@1.14.1"]);
+		expect(resourceLoaders[1].opts.additionalExtensionPaths).toEqual(["npm:pi-loop-police@1.14.1"]);
+		// ONE warn per uninstalled name across spawns, not one per spawn.
+		const grantWarns = warnSpy.mock.calls.filter((c) => String(c[0]).includes("not-installed"));
+		expect(grantWarns).toHaveLength(1);
+		warnSpy.mockRestore();
+	});
+
+	it("passes no additionalExtensionPaths when the spawn carries no grant", async () => {
+		const { deps } = makeDeps();
+		const host = new SdkWorkflowHost(deps);
+
+		await host.spawnChild({ prompt: "p", withSession: async () => undefined });
+
+		expect(resourceLoaders[0].opts.additionalExtensionPaths).toEqual([]);
 	});
 });
 

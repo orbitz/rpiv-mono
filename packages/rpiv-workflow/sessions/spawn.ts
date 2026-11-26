@@ -54,13 +54,15 @@ type OpenMode = { reattach: { sessionFile: string } } | { fork: { sessionFile: s
  */
 function openChild(
 	ctx: WorkflowHostContext,
-	s: Pick<StageSessionContext, "prompt" | "model" | "signal" | "laneUnitIndex">,
+	s: Pick<StageSessionContext, "prompt" | "model" | "signal" | "laneUnitIndex" | "extensions">,
 	body: (child: WorkflowSessionContext) => Promise<void>,
 	mode?: OpenMode,
 ): Promise<void> {
 	return ctx.spawnChild({
 		prompt: s.prompt, // FRESH: host sends it. REATTACH/FORK: carried for parity; host skips auto-replay.
 		model: s.model,
+		// The declared grant; a host that supports grants maps each name to a source.
+		extensions: s.extensions,
 		signal: s.signal,
 		// The lane key for a lane-aware host's per-unit slot — set only for fan-out units.
 		// Undefined for sequential loop units / single stages / reattach / fork, all
@@ -81,7 +83,7 @@ function openChild(
  */
 export function spawnChildAndRun(
 	ctx: WorkflowHostContext,
-	s: Pick<StageSessionContext, "prompt" | "model" | "signal" | "laneUnitIndex">,
+	s: Pick<StageSessionContext, "prompt" | "model" | "signal" | "laneUnitIndex" | "extensions">,
 	body: (child: WorkflowSessionContext) => Promise<void>,
 ): Promise<void> {
 	return openChild(ctx, s, body);
@@ -102,7 +104,7 @@ export function spawnChildAndRun(
  */
 export function reattachChildSession(
 	ctx: WorkflowHostContext,
-	s: Pick<StageSessionContext, "prompt" | "model" | "signal" | "laneUnitIndex">,
+	s: Pick<StageSessionContext, "prompt" | "model" | "signal" | "laneUnitIndex" | "extensions">,
 	sessionFile: string,
 	body: (child: WorkflowSessionContext) => Promise<void>,
 ): Promise<void> {
@@ -127,7 +129,7 @@ export function reattachChildSession(
  */
 export function forkChildSession(
 	ctx: WorkflowHostContext,
-	s: Pick<StageSessionContext, "prompt" | "model" | "signal" | "laneUnitIndex">,
+	s: Pick<StageSessionContext, "prompt" | "model" | "signal" | "laneUnitIndex" | "extensions">,
 	sessionFile: string,
 	body: (child: WorkflowSessionContext) => Promise<void>,
 ): Promise<void> {

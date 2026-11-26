@@ -19,7 +19,7 @@ import { effectiveOutputSchemaOf } from "../stage-identity.ts";
 import { appendHeader, readAllStages, STATE_SCHEMA_VERSION } from "../state/index.ts";
 import type { RunContext, RunState, WorkflowHostContext } from "../types.ts";
 import type { ResolvedStage } from "./resolve-stage.ts";
-import { gateValidationRedispatch } from "./run-stage.ts";
+import { buildSingleStageSession, gateValidationRedispatch } from "./run-stage.ts";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -92,6 +92,7 @@ function buildRun(opts: {
 	runId: string;
 	skillContracts?: Map<string, unknown>;
 	worktreeDigest?: () => string | undefined;
+	resolveExtensions?: (id: { workflow: string; stage: string; skill: string }) => readonly string[] | undefined;
 	resumedFrom?: unknown;
 	stagesCompleted?: number;
 	lastGatedDispatch?: RunState["lastGatedDispatch"];
@@ -113,6 +114,7 @@ function buildRun(opts: {
 		laps: new Map<string, number>(),
 		skillContracts: opts.skillContracts as RunContext["skillContracts"],
 		worktreeDigest: opts.worktreeDigest,
+		resolveExtensions: opts.resolveExtensions,
 		maxBackwardJumps: 1,
 		maxLaps: 1,
 		maxIterations: 1,
@@ -129,6 +131,36 @@ function buildRun(opts: {
 // ---------------------------------------------------------------------------
 // effectiveOutputSchemaOf
 // ---------------------------------------------------------------------------
+
+describe("buildSingleStageSession", () => {
+	it("fills StageSessionContext.extensions from RunContext.resolveExtensions with the stage's workflow/stage/skill", () => {
+		const resolveExtensions = vi.fn(() => ["pi-loop-police"]);
+		const { run } = buildRun({ cwd: "/tmp/x", runId: "r", resolveExtensions });
+
+		const ctx = buildSingleStageSession(
+			stageWithOwnSchema({}),
+			0,
+			run,
+			{ prompt: "/skill:plan x", snapshot: undefined },
+			undefined,
+		);
+
+		expect(ctx.extensions).toEqual(["pi-loop-police"]);
+		expect(resolveExtensions).toHaveBeenCalledWith({ workflow: "gate-wf", stage: "plan", skill: "plan" });
+	});
+
+	it("leaves extensions undefined when the run carries no resolver", () => {
+		const { run } = buildRun({ cwd: "/tmp/x", runId: "r" });
+		const ctx = buildSingleStageSession(
+			producesStageNoSchema(),
+			0,
+			run,
+			{ prompt: "p", snapshot: undefined },
+			undefined,
+		);
+		expect(ctx.extensions).toBeUndefined();
+	});
+});
 
 describe("effectiveOutputSchemaOf", () => {
 	const ownSchema = { "~standard": { version: 1, validate: () => ({ value: undefined }) } };

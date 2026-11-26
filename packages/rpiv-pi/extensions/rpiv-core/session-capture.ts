@@ -20,7 +20,9 @@
 import type { ExtensionAPI, ExtensionUIContext, ModelRegistry } from "@earendil-works/pi-coding-agent";
 import { parseModelKey } from "@juicesharp/rpiv-config";
 import { isLaneRelayUiContext } from "./lane-relay-ui.ts";
+import { readLoadedSiblingSources } from "./loaded-siblings.ts";
 import type { ModelThinkingLevelValue } from "./models-config.ts";
+import type { LoadedSiblingSources } from "./package-checks.ts";
 import { isStaleCtxError } from "./utils.ts";
 
 /** First parameter type of pi.setModel() — avoids importing Pi's Model<Api> generic. */
@@ -75,11 +77,18 @@ let capturedUiContext: ExtensionUIContext | undefined;
  */
 let capturedModel: CapturedModel | undefined;
 
+/**
+ * Captured loaded-extension snapshot (loaded-siblings.ts shape) from session_start.
+ * Read by `SdkWorkflowHost` to map a declared grant name onto a loadable source.
+ */
+let capturedLoadedSources: LoadedSiblingSources | undefined;
+
 /** Test reset — wired into test/setup.ts beforeEach. */
 export function __resetSessionCaptureState(): void {
 	capturedModelRegistry = undefined;
 	capturedUiContext = undefined;
 	capturedModel = undefined;
+	capturedLoadedSources = undefined;
 }
 
 // ---------------------------------------------------------------------------
@@ -118,6 +127,10 @@ export function registerSessionCapture(pi: ExtensionAPI): void {
 			if (ctx.model !== undefined) {
 				capturedModel = ctx.model;
 			}
+			// Loaded-extension snapshot for the child-grant catalog. Read from the
+			// ExtensionAPI handle (not ctx): getAllTools/getCommands expose each loaded
+			// extension's source path. Refreshed every launcher session_start.
+			capturedLoadedSources = readLoadedSiblingSources(pi);
 		},
 	);
 }
@@ -130,6 +143,10 @@ export const getCapturedModelRegistry = (): ModelRegistry | undefined => capture
 /** Captured foreground UI context from session_start — read by the executor
  *  factory to bind foreground children + tap ESC/Ctrl-C for the abort signal. */
 export const getCapturedUiContext = (): ExtensionUIContext | undefined => capturedUiContext;
+
+/** Captured loaded-extension snapshot — read by `SdkWorkflowHost` to map a declared
+ *  grant name onto a loadable source. Undefined before the first session_start. */
+export const getCapturedLoadedSources = (): LoadedSiblingSources | undefined => capturedLoadedSources;
 
 // ---------------------------------------------------------------------------
 // Model resolution — uses captured modelRegistry, not lifecycle context.

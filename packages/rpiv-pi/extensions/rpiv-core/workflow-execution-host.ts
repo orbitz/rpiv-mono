@@ -21,7 +21,7 @@ import type { ExtensionAPI, ExtensionUIContext } from "@earendil-works/pi-coding
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { BranchEntry, ModelSelection, WorkflowHostContext } from "@juicesharp/rpiv-workflow";
 import { isLaneRelayUiContext } from "./lane-relay-ui.ts";
-import { loadModelsConfig, resolveMaxConcurrency, resolveStageModel } from "./models-config.ts";
+import { loadModelsConfig, resolveMaxConcurrency, resolveStageExtensions, resolveStageModel } from "./models-config.ts";
 import { getFocusedRun, getLane, recordRun, retireRun, setLaneAbort } from "./run-lane-registry.ts";
 import { SdkWorkflowHost } from "./sdk-workflow-host.ts";
 import { getCapturedModelRegistry, getCapturedUiContext } from "./session-capture.ts";
@@ -179,6 +179,10 @@ export async function registerWorkflowExecutionHostProvider(): Promise<void> {
 			createHost: createWorkflowExecution,
 			resolveModel: ({ workflow, stage, skill }) =>
 				toModelSelection(resolveStageModel(loadModelsConfig(), { workflow, stage, skill })),
+			// Child-session grant: defaults.extensions ∪ skills[skill].extensions. Read on
+			// its own axis pair — resolveStageModel early-returns at the preset and stage
+			// rungs, so a skills term read through it would be unreachable.
+			resolveExtensions: ({ skill }) => resolveStageExtensions(loadModelsConfig(), skill),
 			// Death-scene reader — re-open the just-failed session's persisted JSONL
 			// and return its branch, narrowed to the workflow-owned BranchEntry shape
 			// (the SDK's SessionEntry union carries private discriminators — the

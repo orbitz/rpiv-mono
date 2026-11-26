@@ -9,6 +9,9 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Declarative extension grants.** `models.json` `defaults.extensions` names the extensions every configured agent and every workflow child session loads; `agents.<name>.extensions` and `skills.<name>.extensions` add to that list, and an explicit `[]` opts out of the defaults. The grant gate accepts any installed extension, so an extension needs no entry in the sibling registry to be grantable. A granted agent loses its isolation, which is the only way Pi loads extensions for a subagent.
+- **A workflow child session can load a declared extension.** The child resource loader receives the grant through `additionalExtensionPaths`, so a run whose stage skill names an extension loads it. A granted name that is not installed is skipped with one warning, and the ambient denylist still applies.
+- **`/rpiv-models` no longer drops agent-axis fields.** Editing an agent's model or effort used to replace the whole entry, deleting its `extensions` and `tools` lists — and editing the defaults would have deleted the new global grant.
 - **Support for jujutsu (jj) working copies** in the skills, the bundled agents and the workflow VCS readers. Every helper, skill gate, agent playbook and workflow reader that assumed git now detects the backend once (`jj root`, else the git toplevel) and reads the working copy in git's `XY` grammar, so a jj workspace runs the same skills, agents and workflows with no on-the-fly improvisation.
 
 ## [2.16.0] - 2026-11-26

@@ -18,7 +18,12 @@ import {
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { findInstalledSiblings, findMissingSiblings, type LoadedSiblingSources } from "./package-checks.ts";
+import {
+	findInstalledSiblings,
+	findMissingSiblings,
+	installedExtensionNameSet,
+	type LoadedSiblingSources,
+} from "./package-checks.ts";
 import { getPiAgentSettingsPath } from "./utils.ts";
 
 const PACKAGES = fileURLToPath(new URL("../../../", import.meta.url));
@@ -100,11 +105,15 @@ export default function (pi) {
 		expect(missing).not.toContain("@juicesharp/rpiv-workflow"); // command only
 		expect(missing).not.toContain("@juicesharp/rpiv-args"); // event hooks only → marker
 		expect(missing).toContain("@juicesharp/rpiv-advisor"); // genuinely absent
-		expect(names(findInstalledSiblings(snapshot)).sort()).toEqual([
-			"@juicesharp/rpiv-args",
-			"@juicesharp/rpiv-todo",
-			"@juicesharp/rpiv-workflow",
-		]);
+		// Widened grant gate: the set is derived from every loaded extension PATH,
+		// not from the SIBLINGS registry. rpiv-todo enters via its loaded index.ts;
+		// "extension" is the canonical name of rpiv-workflow's entry file
+		// (extension.ts) — a name no SIBLINGS row carries, which is what proves
+		// the gate is not the registry roster. rpiv-args (marker-only, no tools)
+		// contributes no path and the probe registers nothing at all.
+		const gate = installedExtensionNameSet(snapshot);
+		expect(gate.has("rpiv-todo")).toBe(true);
+		expect(gate.has("extension")).toBe(true);
 	});
 
 	it("nothing bundled: the kit alone leaves every sibling missing (unchanged)", async () => {

@@ -132,6 +132,7 @@ export function buildRunContext(
 		lifecycle?: LifecycleListeners;
 		signal?: AbortSignal;
 		resolveModel?: (id: { workflow: string; stage: string; skill: string }) => ModelSelection | undefined;
+		resolveExtensions?: (id: { workflow: string; stage: string; skill: string }) => readonly string[] | undefined;
 		readSessionBranch?: (file: string) => BranchEntry[] | undefined;
 		worktreeDigest?: (cwd: string) => string | undefined;
 	},
@@ -170,6 +171,7 @@ export function buildRunContext(
 		lifecycle: new LifecycleDispatcher(options.lifecycle),
 		signal: options.signal,
 		resolveModel: options.resolveModel,
+		resolveExtensions: options.resolveExtensions,
 		readSessionBranch: options.readSessionBranch,
 		worktreeDigest: options.worktreeDigest,
 	};

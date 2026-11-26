@@ -54,7 +54,10 @@ describe("/rpiv-setup — siblings loaded outside settings (#216)", () => {
 		const installed = vi.mocked(spawnPiInstall).mock.calls.map(([pkg]) => pkg);
 		expect(installed).not.toContain("npm:@juicesharp/rpiv-todo");
 		expect(installed).not.toContain("npm:@juicesharp/rpiv-advisor");
-		expect(installed).toHaveLength(SIBLINGS.length - 2);
+		// Optional siblings are never installed (#167); derive the rest from the
+		// registry so adding one does not silently change what this test means.
+		const loaded = new Set(["npm:@juicesharp/rpiv-todo", "npm:@juicesharp/rpiv-advisor"]);
+		expect(installed).toEqual(SIBLINGS.filter((s) => !s.optional && !loaded.has(s.pkg)).map((s) => s.pkg));
 	});
 
 	it("nothing loaded: offers every undeclared required sibling — optional ones are never installed (#167)", async () => {

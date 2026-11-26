@@ -112,13 +112,13 @@ const ModelEntrySchema = Type.Union(
 				extensions: Type.Optional(
 					Type.Array(Type.String(), {
 						description:
-							"Sibling extension names the agent may load when installed (per-agent axis only — ignored in defaults)",
+							"Installed extension names a synced agent or a workflow child session may load — read on the `defaults`, `agents` and `skills` axes",
 					}),
 				),
 				tools: Type.Optional(
 					Type.Array(Type.String(), {
 						description:
-							"Tool selectors appended to the agent's tools frontmatter (per-agent axis only — ignored in defaults)",
+							"Tool selectors appended to the agent's tools frontmatter (read on the `agents` axis only)",
 					}),
 				),
 			},
@@ -187,7 +187,7 @@ export interface ResolvedModelConfig {
 	model?: string;
 	/** Explicit level incl. "off" (disable). Absent ⇒ inherit session/baseline. */
 	thinking?: ModelThinkingLevelValue;
-	/** Sibling extensions the agent may load when installed (per-agent axis only). */
+	/** Installed extension names this entry grants (defaults ∪ agents ∪ skills). */
 	extensions?: string[];
 	/** Tool selectors appended to the agent's tools frontmatter (per-agent axis only). */
 	tools?: string[];
@@ -283,26 +283,28 @@ export function loadModelsConfig(): ModelsConfig {
 	const validated = validateConfig(ModelsConfigSchema, raw);
 
 	const defaults = resolvedEntry(validated.defaults);
-	// Agent-axis-only fields never cascade: strip them from `defaults` (one
-	// warn) so the {...defaults, ...resolved} cascade and the
-	// getAgentModelConfig defaults fallback cannot leak enablement to every
-	// configured agent.
-	if (defaults && (defaults.extensions !== undefined || defaults.tools !== undefined)) {
-		console.warn("[rpiv-pi] models.json: `extensions`/`tools` in `defaults` are ignored — they are per-agent fields");
-		delete defaults.extensions;
+	// `defaults.extensions` is a GRANT SOURCE and cascades into agents and the
+	// skill-scoped child grant. `tools` stays agent-axis-only: strip it here,
+	// before the {...defaults, ...resolved} spread can leak it to every entry.
+	if (defaults && defaults.tools !== undefined) {
+		console.warn("[rpiv-pi] models.json: `tools` in `defaults` is ignored — it is an `agents`-axis field");
 		delete defaults.tools;
 	}
-	// The SAME strip on every other non-agents axis (review 2026-08-31 I3):
-	// the shared ModelEntrySchema admits `tools`/`extensions` everywhere, but
-	// only the agents-axis lookup consumes them — a stages/skills/preset entry
-	// carrying them passed validation and silently granted nothing. One warn
-	// per load, naming the offending axes.
+	// The shared ModelEntrySchema admits `extensions`/`tools` on every axis, but
+	// `extensions` is consumed only on `defaults`, `agents` and `skills`, and
+	// `tools` only on `agents`. Strip the rest per axis and warn once per load,
+	// naming each stripped axis/field pair (review 2026-08-31 I3).
 	const strippedAxes = new Set<string>();
-	const stripAgentAxisFields = (entry: ResolvedModelConfig, axis: string): ResolvedModelConfig => {
-		if (entry.extensions !== undefined || entry.tools !== undefined) {
-			strippedAxes.add(axis);
-			delete entry.extensions;
-			delete entry.tools;
+	const stripAxisFields = (
+		entry: ResolvedModelConfig,
+		axis: string,
+		fields: readonly ("extensions" | "tools")[],
+	): ResolvedModelConfig => {
+		for (const field of fields) {
+			if (entry[field] !== undefined) {
+				strippedAxes.add(`${axis}.${field}`);
+				delete entry[field];
+			}
 		}
 		return entry;
 	};
@@ -313,19 +315,19 @@ export function loadModelsConfig(): ModelsConfig {
 
 	if (validated.agents && typeof validated.agents === "object") {
 		for (const [name, entry] of Object.entries(validated.agents)) {
-			agents[name] = resolvedEntryWithCascade(entry, defaults);
+			agents[name] = resolvedEntryWithCascade(entry, defaults, true);
 		}
 	}
 
 	if (validated.stages && typeof validated.stages === "object") {
 		for (const [name, entry] of Object.entries(validated.stages)) {
-			stages[name] = stripAgentAxisFields(resolvedEntryWithCascade(entry, defaults), "stages");
+			stages[name] = stripAxisFields(resolvedEntryWithoutGrants(entry, defaults), "stages", ["extensions", "tools"]);
 		}
 	}
 
 	if (validated.skills && typeof validated.skills === "object") {
 		for (const [name, entry] of Object.entries(validated.skills)) {
-			skills[name] = stripAgentAxisFields(resolvedEntryWithCascade(entry, defaults), "skills");
+			skills[name] = stripAxisFields(resolvedEntryWithCascade(entry, defaults, true), "skills", ["tools"]);
 		}
 	}
 
@@ -335,7 +337,10 @@ export function loadModelsConfig(): ModelsConfig {
 			const presetStages: Record<string, ResolvedModelConfig> = {};
 			if (presetBlock.stages && typeof presetBlock.stages === "object") {
 				for (const [stageName, entry] of Object.entries(presetBlock.stages)) {
-					presetStages[stageName] = stripAgentAxisFields(resolvedEntryWithCascade(entry, defaults), "presets");
+					presetStages[stageName] = stripAxisFields(resolvedEntryWithoutGrants(entry, defaults), "presets", [
+						"extensions",
+						"tools",
+					]);
 				}
 			}
 			if (Object.keys(presetStages).length > 0) {
@@ -346,7 +351,7 @@ export function loadModelsConfig(): ModelsConfig {
 
 	if (strippedAxes.size > 0) {
 		console.warn(
-			`[rpiv-pi] models.json: \`extensions\`/\`tools\` in ${[...strippedAxes].sort().join("/")} entries are ignored — they are per-agent fields (only \`agents.<name>\` consumes them)`,
+			`[rpiv-pi] models.json: ${[...strippedAxes].sort().join(", ")} is ignored — \`extensions\` is read on \`defaults\`, \`agents\` and \`skills\`; \`tools\` on \`agents\` only`,
 		);
 	}
 
@@ -377,13 +382,43 @@ function resolvedEntry(entry: unknown): ResolvedModelConfig | undefined {
 	return resolved;
 }
 
-/** Resolve with cascade: object fields override defaults. */
-function resolvedEntryWithCascade(entry: unknown, defaults?: ResolvedModelConfig): ResolvedModelConfig {
+/**
+ * Union a defaults-level grant into one entry's own list. Always allocates a new
+ * array: `defaults.extensions` is shared by every entry through the spread and
+ * the config is cached session-scoped, so an in-place push would grant the same
+ * list to every agent. An explicit `[]` on the entry opts out of the defaults.
+ */
+function unionExtensionGrants(
+	entry: ResolvedModelConfig,
+	defaults: ResolvedModelConfig | undefined,
+): string[] | undefined {
+	const inherited = defaults?.extensions ?? [];
+	if (entry.extensions === undefined) return inherited.length > 0 ? [...inherited] : undefined;
+	if (entry.extensions.length === 0 || inherited.length === 0) return entry.extensions;
+	return [...new Set([...inherited, ...entry.extensions])];
+}
+
+/** Resolve with cascade: object fields override defaults; `extensions` UNIONS. */
+function resolvedEntryWithCascade(
+	entry: unknown,
+	defaults: ResolvedModelConfig | undefined,
+	unionGrants = false,
+): ResolvedModelConfig {
 	const resolved = resolveModelEntry(entry);
+	const extensions = unionGrants ? unionExtensionGrants(resolved, defaults) : resolved.extensions;
 	return {
 		...defaults,
 		...resolved,
+		...(extensions !== undefined ? { extensions } : {}),
 	};
+}
+
+/** Cascade for the axes that do not read `extensions`: a defaults grant never
+ *  reaches them, so the strip below only ever fires on an AUTHORED field. */
+function resolvedEntryWithoutGrants(entry: unknown, defaults: ResolvedModelConfig | undefined): ResolvedModelConfig {
+	const base: ResolvedModelConfig = { ...defaults };
+	delete base.extensions;
+	return { ...base, ...resolveModelEntry(entry) };
 }
 
 // ---------------------------------------------------------------------------
@@ -436,6 +471,18 @@ export function resolveStageModel(
 		if (perSkill) return perSkill;
 	}
 	return config.defaults;
+}
+
+/**
+ * Skill-scoped extension grant for one workflow child session:
+ * `defaults.extensions` united with `skills[skill].extensions`. Both axes are
+ * already unioned at load, so one lookup suffices. An explicit `[]` on the skill
+ * entry yields no grant (it replaced the default list with an empty one).
+ */
+export function resolveStageExtensions(config: ModelsConfig, skill: string | undefined): readonly string[] | undefined {
+	const granted =
+		(skill !== undefined ? config.skills?.[skill]?.extensions : undefined) ?? config.defaults?.extensions;
+	return granted !== undefined && granted.length > 0 ? granted : undefined;
 }
 
 /**

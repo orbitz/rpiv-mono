@@ -43,6 +43,9 @@ export interface WorkflowExecutionProvider {
 	/** Per-stage model resolution (rpiv-pi's resolveStageModel) — threaded onto
 	 *  RunContext.resolveModel so the dispatcher fills each child's ModelSelection. */
 	resolveModel?(id: { workflow: string; stage: string; skill: string }): ModelSelection | undefined;
+	/** Per-stage extension grant (rpiv-pi maps defaults ∪ skills[skill]) — threaded onto
+	 *  RunContext.resolveExtensions so each child session receives the declared grant. */
+	resolveExtensions?(id: { workflow: string; stage: string; skill: string }): readonly string[] | undefined;
 	/** Re-open a persisted child-session JSONL and return its branch
 	 *  (`SessionManager.open(file).getBranch()` on the rpiv-pi side), narrowed
 	 *  to `BranchEntry[]`. Threaded onto `RunContext.readSessionBranch` so the

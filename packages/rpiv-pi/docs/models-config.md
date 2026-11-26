@@ -85,8 +85,31 @@ for the session and re-read after a successful `/rpiv-models` save or a
 | `presets` | `{ [workflowName]: { stages: { [stage]: entry } } }` | One stage of one workflow |
 
 An **entry** is either a bare string `"provider/modelId"` or an object
-`{ "model": "provider/modelId", "thinking": "<level>" }`. No other keys are accepted at
-any level — a `presets.<name>.defaults` block, for example, is rejected by the schema.
+`{ "model": "provider/modelId", "thinking": "<level>", "extensions": ["<name>", …] }`.
+`extensions` is read on `defaults`, `agents` and `skills`; `tools` on `agents` only.
+Any other key is rejected at every level — a `presets.<name>.defaults` block, for
+example, is rejected by the schema.
+
+### Extension grants
+
+`defaults.extensions` names the extensions every configured agent and every workflow
+child session loads. `agents.<name>.extensions` and `skills.<name>.extensions` ADD to
+that list; no value removes an extension.
+
+- The merge is a union with the agent's shipped frontmatter, so an extension an agent
+  declares for itself is never dropped.
+- An explicit `"extensions": []` on an entry opts out of the `defaults` grant for that
+  entry. It does not remove the entry's shipped extensions.
+- A grant opens only while every name in it is installed — declared in the Pi settings
+  file or loaded by this session. A name that is not installed closes the grant and
+  warns; the sync never fails.
+- A granted agent loses its isolation: enabling a grant sets `isolated: false` and
+  `skills: false` on a file that ships `isolated: true`. That is the only mechanism by
+  which Pi loads extensions for a subagent.
+- A workflow child session receives the grant through the child resource loader. The
+  ambient denylist still applies.
+- An extension that registers neither a tool nor a command, and is absent from the
+  settings file, is invisible to the gate and cannot be granted.
 
 ### Cascade
 

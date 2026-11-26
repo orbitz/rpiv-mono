@@ -9,6 +9,7 @@ import {
 	loadModelsConfig,
 	type ModelsConfig,
 	resolveMaxConcurrency,
+	resolveStageExtensions,
 	resolveStageModel,
 } from "./models-config.ts";
 
@@ -374,10 +375,37 @@ describe("models-config", () => {
 			warnSpy.mockRestore();
 		});
 
+		describe("resolveStageExtensions", () => {
+			it("returns the defaults list for a skill with no entry", () => {
+				const config: ModelsConfig = { defaults: { extensions: ["pi-loop-police"] } };
+				expect(resolveStageExtensions(config, "grade")).toEqual(["pi-loop-police"]);
+				expect(resolveStageExtensions(config, undefined)).toEqual(["pi-loop-police"]);
+			});
+
+			it("returns the skill entry's list when the skill declares one", () => {
+				const config: ModelsConfig = {
+					defaults: { extensions: ["pi-loop-police"] },
+					skills: { grade: { extensions: ["rpiv-web-tools"] } },
+				};
+				expect(resolveStageExtensions(config, "grade")).toEqual(["rpiv-web-tools"]);
+			});
+
+			it("returns undefined for a skill whose entry declares [] (opt-out) and when nothing grants", () => {
+				const config: ModelsConfig = {
+					defaults: { extensions: ["pi-loop-police"] },
+					skills: { grade: { extensions: [] } },
+				};
+				expect(resolveStageExtensions(config, "grade")).toBeUndefined();
+				expect(resolveStageExtensions(config, undefined)).toEqual(["pi-loop-police"]);
+				expect(resolveStageExtensions({}, "grade")).toBeUndefined();
+				expect(resolveStageExtensions({}, undefined)).toBeUndefined();
+			});
+		});
+
 		it("strips tools/extensions on stages/skills/preset axes with one warn naming them (I3)", () => {
-			// Only the agents-axis lookup consumes the agent-axis fields; an entry
-			// carrying them on any other axis passed validation and silently
-			// granted nothing.
+			// `extensions` is consumed on `defaults`, `agents` and `skills` (it is a
+			// grant source there); `tools` only on `agents`. Stages and presets lose
+			// both fields; skills keep the grant and lose only `tools`.
 			const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
 			writeFileSync(
 				configFilePath,
@@ -390,8 +418,10 @@ describe("models-config", () => {
 			invalidateModelsConfigCache();
 			const cfg = loadModelsConfig();
 			expect(cfg.stages?.["reconcile-fix"]).toEqual({ model: "openai/o3-pro" });
-			expect(cfg.skills?.grade).toEqual({});
-			expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("skills/stages"));
+			expect(cfg.skills?.grade).toEqual({ extensions: ["rpiv-web-tools"] });
+			const warn = warnSpy.mock.calls.map((c) => String(c[0])).join("\n");
+			expect(warn).toContain("stages.tools");
+			expect(warn).not.toContain("skills.");
 			warnSpy.mockRestore();
 		});
 
@@ -430,7 +460,7 @@ describe("models-config", () => {
 			expect(loadModelsConfig().agents!["integration-scanner"]).toEqual({});
 		});
 
-		it("ignores extensions/tools in defaults with exactly one warn and no cascade leak", () => {
+		it("keeps defaults.extensions as a grant source, drops defaults.tools with one warn, and cascades the grant", () => {
 			const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
 			writeFileSync(
 				configFilePath,
@@ -445,12 +475,75 @@ describe("models-config", () => {
 				"utf-8",
 			);
 			const config = loadModelsConfig();
-			expect(config.defaults).toEqual({ model: "openai/gpt-5.5" });
-			// No cascade: the agent entry inherits only model/thinking.
-			expect(config.agents!["codebase-analyzer"]).toEqual({ model: "openai/gpt-5.5", thinking: "high" });
+			expect(config.defaults).toEqual({ model: "openai/gpt-5.5", extensions: ["rpiv-web-tools"] });
+			// The defaults grant cascades into the agent entry.
+			expect(config.agents!["codebase-analyzer"]).toEqual({
+				model: "openai/gpt-5.5",
+				thinking: "high",
+				extensions: ["rpiv-web-tools"],
+			});
 			expect(warnSpy).toHaveBeenCalledTimes(1);
 			expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("defaults"));
+			expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("tools"));
 			warnSpy.mockRestore();
+		});
+
+		it("an agent with no extensions key inherits the defaults grant", () => {
+			writeFileSync(
+				configFilePath,
+				JSON.stringify({
+					defaults: { extensions: ["pi-loop-police"] },
+					agents: { "codebase-analyzer": { model: "openai/gpt-5.5" } },
+				}),
+				"utf-8",
+			);
+			expect(loadModelsConfig().agents!["codebase-analyzer"]).toEqual({
+				model: "openai/gpt-5.5",
+				extensions: ["pi-loop-police"],
+			});
+		});
+
+		it("an explicit [] on an agent entry opts out of the defaults grant", () => {
+			writeFileSync(
+				configFilePath,
+				JSON.stringify({
+					defaults: { extensions: ["pi-loop-police"] },
+					agents: { "codebase-analyzer": { model: "openai/gpt-5.5", extensions: [] } },
+				}),
+				"utf-8",
+			);
+			expect(loadModelsConfig().agents!["codebase-analyzer"]).toEqual({
+				model: "openai/gpt-5.5",
+				extensions: [],
+			});
+		});
+
+		it("an agent's own list unions with the defaults grant, defaults first, deduped", () => {
+			writeFileSync(
+				configFilePath,
+				JSON.stringify({
+					defaults: { extensions: ["pi-loop-police", "pi-system-reminders"] },
+					agents: { "codebase-analyzer": { extensions: ["pi-system-reminders", "pi-loop-police"] } },
+				}),
+				"utf-8",
+			);
+			expect(loadModelsConfig().agents!["codebase-analyzer"]).toEqual({
+				extensions: ["pi-loop-police", "pi-system-reminders"],
+			});
+		});
+
+		it("the union allocates a fresh array — mutating it does not touch config.defaults.extensions", () => {
+			writeFileSync(
+				configFilePath,
+				JSON.stringify({
+					defaults: { extensions: ["pi-loop-police"] },
+					agents: { "codebase-analyzer": { extensions: ["rpiv-web-tools"] } },
+				}),
+				"utf-8",
+			);
+			const config = loadModelsConfig();
+			config.agents!["codebase-analyzer"].extensions!.push("injected");
+			expect(config.defaults!.extensions).toEqual(["pi-loop-police"]);
 		});
 	});
 

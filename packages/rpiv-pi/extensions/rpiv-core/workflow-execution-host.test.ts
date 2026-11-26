@@ -7,6 +7,8 @@
  * (branded relay ui) and any non-UI session do not.
  */
 
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { ExtensionAPI, ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -16,8 +18,12 @@ const registerWorkflowExecutionHost = vi.fn();
 vi.mock("@juicesharp/rpiv-workflow/startup", () => ({ registerWorkflowExecutionHost }));
 
 import { createLaneRelayUiContext } from "./lane-relay-ui.ts";
+import { invalidateModelsConfigCache } from "./models-config.ts";
 import { SINGLE_UNIT_KEY } from "./run-lane-registry.ts";
-import { registerWorkflowExecutionHostProviderHook } from "./workflow-execution-host.ts";
+import {
+	registerWorkflowExecutionHostProvider,
+	registerWorkflowExecutionHostProviderHook,
+} from "./workflow-execution-host.ts";
 
 type SessionStartHandler = (ev: unknown, ctx: unknown) => unknown | Promise<unknown>;
 
@@ -61,5 +67,63 @@ describe("registerWorkflowExecutionHostProviderHook", () => {
 		registerWorkflowExecutionHostProviderHook(pi);
 		await sessionStart()!({}, { hasUI: false, ui: undefined });
 		expect(registerWorkflowExecutionHost).not.toHaveBeenCalled();
+	});
+});
+
+describe("provider resolveExtensions", () => {
+	const configDir = join(process.env.HOME!, ".config", "rpiv-pi");
+	const configFilePath = join(configDir, "models.json");
+
+	const providerOf = async () => {
+		await registerWorkflowExecutionHostProvider();
+		return registerWorkflowExecutionHost.mock.calls.at(-1)![0] as {
+			resolveExtensions?: (id: { workflow: string; stage: string; skill: string }) => readonly string[] | undefined;
+		};
+	};
+
+	beforeEach(() => {
+		mkdirSync(configDir, { recursive: true });
+		invalidateModelsConfigCache();
+	});
+	afterEach(() => {
+		invalidateModelsConfigCache();
+	});
+
+	it("returns defaults ∪ skills[skill] — both axes are unioned at load", async () => {
+		writeFileSync(
+			configFilePath,
+			JSON.stringify({
+				defaults: { extensions: ["pi-loop-police"] },
+				skills: { grade: { extensions: ["rpiv-web-tools"] } },
+			}),
+			"utf-8",
+		);
+		const provider = await providerOf();
+
+		expect(provider.resolveExtensions!({ workflow: "wf", stage: "s", skill: "grade" })).toEqual([
+			"pi-loop-police",
+			"rpiv-web-tools",
+		]);
+		// A skill with no entry inherits the defaults grant.
+		expect(provider.resolveExtensions!({ workflow: "wf", stage: "s", skill: "other" })).toEqual(["pi-loop-police"]);
+	});
+
+	it("honours [] on the skill entry and returns undefined when neither axis grants", async () => {
+		writeFileSync(
+			configFilePath,
+			JSON.stringify({
+				defaults: { extensions: ["pi-loop-police"] },
+				skills: { bare: { extensions: [] } },
+			}),
+			"utf-8",
+		);
+		const provider = await providerOf();
+
+		expect(provider.resolveExtensions!({ workflow: "wf", stage: "s", skill: "bare" })).toBeUndefined();
+	});
+
+	it("returns undefined when neither axis grants", async () => {
+		const provider = await providerOf();
+		expect(provider.resolveExtensions!({ workflow: "wf", stage: "s", skill: "grade" })).toBeUndefined();
 	});
 });

@@ -5,7 +5,7 @@ import type { SelectItem } from "@earendil-works/pi-tui";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadModelsConfig } from "./models-config.ts";
 import { bundledAgentNames } from "./models-config-sources.ts";
-import { applyOverride, registerRpivModelsCommand, removeOverride } from "./rpiv-models/index.ts";
+import { applyOverride, INHERIT_VALUE, registerRpivModelsCommand, removeOverride } from "./rpiv-models/index.ts";
 
 vi.mock("./models-picker.ts", () => ({
 	showFilterablePicker: vi.fn(),
@@ -557,6 +557,57 @@ describe("applyOverride", () => {
 		const config = { defaults: "zai/glm-4-7" };
 		const result = applyOverride(config, "unknown", ["key"], { model: "openai/gpt-5.5" });
 		expect(result).toEqual(config);
+	});
+});
+
+describe("/rpiv-models — agent-axis fields survive a write", () => {
+	it("keeps an agent's extensions list after editing its model", async () => {
+		const agents = bundledAgentNames();
+		const target = agents[0];
+		rmSync(CONFIG_PATH, { force: true });
+		mkdirSync(dirname(CONFIG_PATH), { recursive: true });
+		writeFileSync(
+			CONFIG_PATH,
+			JSON.stringify({ agents: { [target]: { model: "zai/glm-4-7", extensions: ["pi-loop-police"] } } }),
+			"utf-8",
+		);
+
+		// scope → agent key → new model. gpt-5.5 reasons, so the effort picker runs too.
+		vi.mocked(showFilterablePicker)
+			.mockResolvedValueOnce("agents")
+			.mockResolvedValueOnce(target)
+			.mockResolvedValueOnce("openai/gpt-5.5")
+			.mockResolvedValueOnce(INHERIT_VALUE);
+		const { pi, handler } = makePi();
+		registerRpivModelsCommand(pi);
+		await handler()("", makeCtx());
+
+		const stored = JSON.parse(readFileSync(CONFIG_PATH, "utf-8"));
+		expect(stored.agents[target]).toEqual({ model: "openai/gpt-5.5", extensions: ["pi-loop-police"] });
+	});
+
+	it("keeps defaults.extensions after editing the defaults model", async () => {
+		rmSync(CONFIG_PATH, { force: true });
+		mkdirSync(dirname(CONFIG_PATH), { recursive: true });
+		writeFileSync(
+			CONFIG_PATH,
+			JSON.stringify({ defaults: { model: "zai/glm-4-7", extensions: ["pi-loop-police", "pi-system-reminders"] } }),
+			"utf-8",
+		);
+
+		vi.mocked(showFilterablePicker)
+			.mockResolvedValueOnce("defaults")
+			.mockResolvedValueOnce("openai/gpt-5.5")
+			.mockResolvedValueOnce(INHERIT_VALUE);
+		const { pi, handler } = makePi();
+		registerRpivModelsCommand(pi);
+		await handler()("", makeCtx());
+
+		const stored = JSON.parse(readFileSync(CONFIG_PATH, "utf-8"));
+		expect(stored.defaults).toEqual({
+			model: "openai/gpt-5.5",
+			extensions: ["pi-loop-police", "pi-system-reminders"],
+		});
 	});
 });
 

@@ -186,7 +186,7 @@ async function prepareSingleStage(
  * partial-artifact recap), so a promoted/reattached stage chains onward
  * exactly like a live one.
  */
-function buildSingleStageSession(
+export function buildSingleStageSession(
 	stage: ResolvedStage,
 	idx: number,
 	run: RunContext,
@@ -207,6 +207,7 @@ function buildSingleStageSession(
 		stageIndex: idx,
 		snapshot: prep.snapshot,
 		model: run.resolveModel?.({ workflow: run.workflow.name, stage: stage.name, skill: stage.skill }),
+		extensions: run.resolveExtensions?.({ workflow: run.workflow.name, stage: stage.name, skill: stage.skill }),
 		signal: run.signal,
 		readSessionBranch: run.readSessionBranch,
 		worktreeDigest: run.worktreeDigest,

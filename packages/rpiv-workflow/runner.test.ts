@@ -1109,6 +1109,43 @@ describe("runWorkflow", () => {
 		});
 	});
 
+	describe("resolveExtensions threading", () => {
+		it("threads the run's resolveExtensions result onto every spawnChild options object", async () => {
+			writeArtifact(tmpDir, ".rpiv/artifacts/research/r.md");
+			const chain = createMockSessionChain({
+				cwd: tmpDir,
+				steps: [{ branch: [mockAssistantMessage("Wrote .rpiv/artifacts/research/r.md")] }],
+			});
+			const resolveExtensions = vi.fn(() => ["pi-loop-police"]);
+
+			const result = await runWorkflow(chain.ctx, {
+				workflow: wf("extg", ["research"]),
+				input: "x",
+				resolveExtensions,
+			});
+
+			expect(result.success).toBe(true);
+			expect(resolveExtensions).toHaveBeenCalledWith({ workflow: "extg", stage: "research", skill: "research" });
+			const spawn = (chain.ctx.spawnChild as ReturnType<typeof vi.fn>).mock.calls[0]![0];
+			expect(spawn.extensions).toEqual(["pi-loop-police"]);
+			expect(spawn.prompt).toBe("/skill:research x");
+		});
+
+		it("leaves spawnChild options.extensions undefined when no resolver is set", async () => {
+			writeArtifact(tmpDir, ".rpiv/artifacts/research/r.md");
+			const chain = createMockSessionChain({
+				cwd: tmpDir,
+				steps: [{ branch: [mockAssistantMessage("Wrote .rpiv/artifacts/research/r.md")] }],
+			});
+
+			const result = await runWorkflow(chain.ctx, { workflow: wf("extn", ["research"]), input: "x" });
+
+			expect(result.success).toBe(true);
+			const spawn = (chain.ctx.spawnChild as ReturnType<typeof vi.fn>).mock.calls[0]![0];
+			expect(spawn.extensions).toBeUndefined();
+		});
+	});
+
 	describe("input validation", () => {
 		it("halts chain when prior output fails consumer's inputSchema", async () => {
 			writeArtifact(tmpDir, ".rpiv/artifacts/research/r.md");

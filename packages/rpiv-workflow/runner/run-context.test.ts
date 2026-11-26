@@ -74,4 +74,12 @@ describe("buildRunContext — budget backstop", () => {
 			MSG_BUDGET_INVALID("maxLaps", Number.NaN),
 		);
 	});
+
+	it("threads resolveModel and resolveExtensions onto the run context", () => {
+		const resolveModel = () => undefined;
+		const resolveExtensions = () => ["pi-loop-police"];
+		const run = buildRunContext("/tmp/x", workflow, { resolveModel, resolveExtensions }, identity());
+		expect(run.resolveModel).toBe(resolveModel);
+		expect(run.resolveExtensions).toBe(resolveExtensions);
+	});
 });

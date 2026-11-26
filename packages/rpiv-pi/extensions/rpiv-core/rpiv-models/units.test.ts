@@ -12,6 +12,7 @@ import { buildEffortItems, buildModelItems, INHERIT_VALUE, loadRawConfig, scopeI
 import {
 	applyOverride,
 	CHECK,
+	encodeEntry,
 	floatChecked,
 	keyItems,
 	removeOverride,
@@ -84,6 +85,35 @@ describe("overrides — scope descriptors", () => {
 		expect(p.keyHasOverride(raw, ["ship", "build"])).toBe(false);
 		expect(p.getCurrentKey(raw, ["ship", "plan"])).toBe("a/b");
 		expect(p.getCurrentKey(raw, ["ship", "missing"])).toBeUndefined();
+	});
+});
+
+describe("overrides — encodeEntry leaf codec", () => {
+	it("keeps the replaced leaf's extensions and tools through a model edit", () => {
+		const existing = { model: "a/b", extensions: ["pi-loop-police"], tools: ["grep"] };
+		expect(encodeEntry({ model: "c/d" }, existing)).toEqual({
+			model: "c/d",
+			extensions: ["pi-loop-police"],
+			tools: ["grep"],
+		});
+	});
+
+	it("keeps extensions through an effort-only edit", () => {
+		const existing = { model: "a/b", extensions: ["rpiv-web-tools"] };
+		expect(encodeEntry({ model: "a/b", thinking: "high" }, existing)).toEqual({
+			model: "a/b",
+			thinking: "high",
+			extensions: ["rpiv-web-tools"],
+		});
+	});
+
+	it("stays a bare string when neither the entry nor the replaced leaf carries extras", () => {
+		expect(encodeEntry({ model: "a/b" })).toBe("a/b");
+		expect(encodeEntry({ model: "a/b" }, "c/d")).toBe("a/b");
+	});
+
+	it("ignores a replaced leaf whose extras are not arrays", () => {
+		expect(encodeEntry({ model: "a/b" }, { model: "c/d", extensions: "nope" })).toBe("a/b");
 	});
 });
 

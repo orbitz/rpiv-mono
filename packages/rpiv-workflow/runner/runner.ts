@@ -121,6 +121,7 @@ function referencedSessionIds(run: RunContext): Set<string> {
 interface DetachedExecutor {
 	execCtx: WorkflowHostContext;
 	resolveModel?: (id: { workflow: string; stage: string; skill: string }) => ModelSelection | undefined;
+	resolveExtensions?: (id: { workflow: string; stage: string; skill: string }) => readonly string[] | undefined;
 	readSessionBranch?: (file: string) => BranchEntry[] | undefined;
 	signal?: AbortSignal;
 	dispose?: () => void;
@@ -150,6 +151,7 @@ async function detachExecutor(
 	runId: string,
 	options: {
 		resolveModel?: (id: { workflow: string; stage: string; skill: string }) => ModelSelection | undefined;
+		resolveExtensions?: (id: { workflow: string; stage: string; skill: string }) => readonly string[] | undefined;
 		readSessionBranch?: (file: string) => BranchEntry[] | undefined;
 		signal?: AbortSignal;
 		name?: string; // lane display name (run --name ?? workflow name)
@@ -164,6 +166,7 @@ async function detachExecutor(
 		return {
 			execCtx: ctx,
 			resolveModel: options.resolveModel,
+			resolveExtensions: options.resolveExtensions,
 			readSessionBranch: options.readSessionBranch,
 			signal: options.signal,
 		};
@@ -180,6 +183,7 @@ async function detachExecutor(
 		execCtx: exec.host,
 		dispose: exec.dispose,
 		resolveModel: options.resolveModel ?? provider.resolveModel,
+		resolveExtensions: options.resolveExtensions ?? provider.resolveExtensions,
 		readSessionBranch: options.readSessionBranch ?? provider.readSessionBranch,
 		signal: options.signal ?? exec.signal, // provider-owned abort handle
 	};
@@ -253,12 +257,17 @@ export async function runWorkflow(ctx: WorkflowHostContext, options: RunWorkflow
 	}
 
 	// Detach to the executor host (the executor relays UI back to the live session).
-	const { execCtx, resolveModel, readSessionBranch, signal, dispose } = await detachExecutor(ctx, cwd, runId, {
-		...options,
-		name: options.name ?? workflow.name,
-		workflow: workflow.name,
-		input: options.input,
-	});
+	const { execCtx, resolveModel, resolveExtensions, readSessionBranch, signal, dispose } = await detachExecutor(
+		ctx,
+		cwd,
+		runId,
+		{
+			...options,
+			name: options.name ?? workflow.name,
+			workflow: workflow.name,
+			input: options.input,
+		},
+	);
 
 	// `buildRunContext` is INSIDE the try so a throw there (e.g. countReachableStages
 	// on a malformed EdgeFn that bypassed load-time validation) still runs `dispose`
@@ -267,7 +276,7 @@ export async function runWorkflow(ctx: WorkflowHostContext, options: RunWorkflow
 		const run = buildRunContext(
 			cwd,
 			workflow,
-			{ ...options, resolveModel, readSessionBranch, signal },
+			{ ...options, resolveModel, resolveExtensions, readSessionBranch, signal },
 			{
 				runId,
 				state: freshRunState(options.input),
@@ -314,6 +323,13 @@ export interface ResumeWorkflowOptions {
 	 * it). Undefined + no provider ⇒ host default for every resumed stage.
 	 */
 	resolveModel?: (id: { workflow: string; stage: string; skill: string }) => ModelSelection | undefined;
+	/**
+	 * Per-stage extension-grant resolver — see `RunWorkflowOptions.resolveExtensions`.
+	 * Resumed stages resolve per-child grants exactly like live; when omitted the
+	 * detached executor's own `provider.resolveExtensions` is used. Undefined + no
+	 * provider ⇒ no declared grant for any resumed stage.
+	 */
+	resolveExtensions?: (id: { workflow: string; stage: string; skill: string }) => readonly string[] | undefined;
 }
 
 /**
@@ -355,12 +371,17 @@ export async function resumeWorkflow(
 	// pending-fanout re-dispatch, or a cold-routed continue fork) runs against the
 	// real executor, not the bare launcher ctx. Same run id ⇒ same childSessionsDir,
 	// so reattach/fork resolve the original run's persisted child sessions.
-	const { execCtx, resolveModel, readSessionBranch, signal, dispose } = await detachExecutor(ctx, cwd, header.runId, {
-		...options,
-		name: header.name ?? header.workflow,
-		workflow: header.workflow,
-		input: header.input,
-	});
+	const { execCtx, resolveModel, resolveExtensions, readSessionBranch, signal, dispose } = await detachExecutor(
+		ctx,
+		cwd,
+		header.runId,
+		{
+			...options,
+			name: header.name ?? header.workflow,
+			workflow: header.workflow,
+			input: header.input,
+		},
+	);
 
 	// `buildRunContext` + `selectResumeEntry` are INSIDE the try so a throw in either
 	// still runs `dispose` (tap-leak parity with `runWorkflow`).
@@ -368,7 +389,7 @@ export async function resumeWorkflow(
 		const run = buildRunContext(
 			cwd,
 			workflow,
-			{ ...options, resolveModel, readSessionBranch, signal },
+			{ ...options, resolveModel, resolveExtensions, readSessionBranch, signal },
 			{
 				runId: header.runId, // SAME run — new rows append to the same file
 				state: recon.state,

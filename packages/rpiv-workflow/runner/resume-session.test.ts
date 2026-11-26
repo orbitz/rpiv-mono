@@ -485,6 +485,29 @@ describe("session-backed resume — detaches to the provider's executor host", (
 		expect(resolveModel).toHaveBeenCalledWith({ workflow: "wf", stage: "build", skill: "build" });
 	});
 
+	it("threads the provider's resolveExtensions onto resumed stages", async () => {
+		const file = writeSessionFile("sess-1");
+		writeRun([failedRow({ id: "sess-1", file })]);
+
+		const h = makeHarness({ switchBranch: [mockAssistantMessage("wrote .rpiv/artifacts/x/a.md")] });
+		const resolveExtensions = vi.fn(() => ["pi-loop-police"]);
+		registerWorkflowExecutionHost({
+			createHost: () => ({ host: h.ctx }),
+			resolveExtensions,
+		});
+
+		const result = await resumeWorkflow(throwingLauncher(), {
+			workflow: singleStageWorkflow(announceOutcome()),
+			header,
+			ref: "@1",
+		});
+
+		// Provider fallback: the resumed stage resolved its per-child grant through the
+		// provider — proving resolveExtensions is threaded onto resumed stages.
+		expect(result.success).toBe(true);
+		expect(resolveExtensions).toHaveBeenCalledWith({ workflow: "wf", stage: "build", skill: "build" });
+	});
+
 	it("threads the lane name to createHost — header.workflow when the run carried no --name alias", async () => {
 		const file = writeSessionFile("sess-1");
 		writeRun([failedRow({ id: "sess-1", file })]);

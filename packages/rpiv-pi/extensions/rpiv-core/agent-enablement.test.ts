@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
 	AGENT_ENABLEMENT_GRANTS,
-	installedExtensionNames,
+	buildExtensionSourceCatalog,
+	extensionSourceNames,
 	mergeCsvAdditions,
 	mergeFlowSeqAdditions,
 	resolveAgentEnablement,
@@ -141,15 +142,48 @@ describe("resolveAgentEnablement", () => {
 	});
 });
 
-describe("installedExtensionNames", () => {
-	it("derives the extension name from npm-scoped spec strings", () => {
-		expect(installedExtensionNames(["npm:@juicesharp/rpiv-warp"])).toEqual(new Set(["rpiv-warp"]));
-		expect(installedExtensionNames(["@juicesharp/rpiv-web-tools", "rpiv-todo"])).toEqual(
-			new Set(["rpiv-web-tools", "rpiv-todo"]),
-		);
+describe("extensionSourceNames", () => {
+	it("derives the npm short name from scoped and unscoped specs", () => {
+		expect(extensionSourceNames("npm:@juicesharp/rpiv-web-tools")).toEqual(["rpiv-web-tools"]);
 	});
 
-	it("returns an empty set for no packages", () => {
-		expect(installedExtensionNames([])).toEqual(new Set());
+	it("strips a version suffix from the npm short name", () => {
+		expect(extensionSourceNames("npm:pi-loop-police@1.14.1")).toEqual(["pi-loop-police"]);
+	});
+
+	it("derives the npm short name and the canonical path name from a node_modules path", () => {
+		expect(extensionSourceNames("~/.pi/agent/npm/node_modules/@juicesharp/rpiv-web-tools/dist/index.js")).toEqual([
+			"rpiv-web-tools",
+			"dist",
+		]);
+	});
+
+	it("index.ts maps to its parent directory — deduped when it equals the package name", () => {
+		expect(
+			extensionSourceNames("/home/u/.pi/agent/extensions/kit/node_modules/pi-system-reminders/index.ts"),
+		).toEqual(["pi-system-reminders"]);
+	});
+
+	it("derives the canonical name from a repo-path source without a node_modules boundary", () => {
+		expect(extensionSourceNames("../../projects/sg/dokhyve/rpiv-mono-dk/packages/rpiv-pi")).toEqual(["rpiv-pi"]);
+	});
+
+	it("returns no names for an empty path", () => {
+		expect(extensionSourceNames("")).toEqual([]);
+	});
+});
+
+describe("buildExtensionSourceCatalog", () => {
+	it("maps every name a source answers to, first writer wins", () => {
+		const catalog = buildExtensionSourceCatalog([
+			"npm:@juicesharp/rpiv-web-tools",
+			"/home/u/.pi/agent/npm/node_modules/@juicesharp/rpiv-web-tools/dist/index.js",
+		]);
+		expect(catalog.get("rpiv-web-tools")).toBe("npm:@juicesharp/rpiv-web-tools");
+		expect(catalog.get("dist")).toBe("/home/u/.pi/agent/npm/node_modules/@juicesharp/rpiv-web-tools/dist/index.js");
+	});
+
+	it("returns an empty catalog for no sources", () => {
+		expect(buildExtensionSourceCatalog([]).size).toBe(0);
 	});
 });

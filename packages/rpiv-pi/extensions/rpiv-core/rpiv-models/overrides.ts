@@ -84,12 +84,20 @@ type ModelEntryValue = NonNullable<ModelsConfigSchema["defaults"]>;
 
 /**
  * Codec for the override-entry leaf — the one place its on-disk shape is read or
- * written. An entry is a bare model string when there's no thinking override,
- * else a { model, thinking } object. Every descriptor's applyOverride routes
- * through `encodeEntry`, and every getCurrentKey through `entryModel`.
+ * written. A bare model string carries no other field; any surviving agent-axis
+ * field forces the object form. `existing` is the leaf this write REPLACES, so
+ * its `extensions`/`tools` lists survive a model or effort edit (`defaults`,
+ * `agents`, `stages` and preset-stage scopes all route through here).
  */
-export function encodeEntry(entry: OverrideEntry): ModelEntryValue {
-	return entry.thinking ? { model: entry.model, thinking: entry.thinking } : entry.model;
+export function encodeEntry(entry: OverrideEntry, existing?: unknown): ModelEntryValue {
+	const previous =
+		typeof existing === "object" && existing !== null ? (existing as Record<string, unknown>) : undefined;
+	const leaf: Exclude<ModelEntryValue, string> = { model: entry.model };
+	if (entry.thinking !== undefined) leaf.thinking = entry.thinking;
+	if (Array.isArray(previous?.extensions)) leaf.extensions = previous.extensions as string[];
+	if (Array.isArray(previous?.tools)) leaf.tools = previous.tools as string[];
+	const carriesExtras = leaf.thinking !== undefined || leaf.extensions !== undefined || leaf.tools !== undefined;
+	return carriesExtras ? leaf : entry.model;
 }
 
 /** Read the model key out of a stored entry (string or { model, thinking }). */
@@ -229,7 +237,7 @@ function flatMapScope(scope: "agents" | "stages" | "skills", keyStep: KeyStep): 
 			const next: ModelsConfigSchema = { ...config };
 			const target = next[scope];
 			const updated = { ...(target ?? {}) };
-			updated[keyPath[0]] = encodeEntry(entry);
+			updated[keyPath[0]] = encodeEntry(entry, updated[keyPath[0]]);
 			next[scope] = updated;
 			return next;
 		},
@@ -259,7 +267,7 @@ const defaultsDescriptor: ScopeDescriptor = {
 	},
 	applyOverride(config, _keyPath, entry) {
 		const next: ModelsConfigSchema = { ...config };
-		next.defaults = encodeEntry(entry);
+		next.defaults = encodeEntry(entry, next.defaults);
 		return next;
 	},
 	keySteps: [],
@@ -349,7 +357,7 @@ const presetsDescriptor: ScopeDescriptor = {
 		const presets = { ...(next.presets ?? {}) };
 		const presetBlock = { ...(presets[wf] ?? {}) };
 		const stages = { ...(presetBlock.stages ?? {}) };
-		stages[stage] = encodeEntry(entry);
+		stages[stage] = encodeEntry(entry, stages[stage]);
 		presetBlock.stages = stages;
 		presets[wf] = presetBlock;
 		next.presets = presets;

@@ -13,12 +13,12 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { installedExtensionNames } from "./agent-enablement.ts";
+
 import { type AgentInjectionContext, injectModelFrontmatter } from "./agents-inject.ts";
 import { cleanupPerCwdAgents, isSafeDestructiveOp, syncBundledAgents } from "./agents-sync.ts";
 import { CLEANUP_SKIP_REASON, SYNC_OP } from "./agents-types.ts";
 import { loadModelsConfig, type ModelsConfig } from "./models-config.ts";
-import { findInstalledSiblings, type LoadedSiblingSources } from "./package-checks.ts";
+import { installedExtensionNameSet, type LoadedSiblingSources } from "./package-checks.ts";
 import { BUNDLED_AGENTS_DIR } from "./paths.ts";
 
 const sha256 = (s: string | Buffer) => createHash("sha256").update(s).digest("hex");
@@ -723,9 +723,7 @@ describe("agent enablement injection (install-gated, config-driven)", () => {
 	};
 	const dest = (name: string) => readFileSync(join(homedir(), ".pi", "agent", "agents", name), "utf-8");
 	// Rebuild the exact context the sync engine builds from one settings read.
-	const syncContext = (): AgentInjectionContext => ({
-		installedExtensions: installedExtensionNames(findInstalledSiblings().map((s) => s.pkg)),
-	});
+	const syncContext = (): AgentInjectionContext => ({ installedExtensions: installedExtensionNameSet() });
 
 	it("e2e gate on: sync injects, re-sync reports unchanged, manifest records hash-after-transform", () => {
 		writeSettings(["npm:@juicesharp/rpiv-web-tools"]);
@@ -810,5 +808,16 @@ describe("agent enablement injection (install-gated, config-driven)", () => {
 		const after = cleanupPerCwdAgents(cwd);
 		expect(after.cleanedUp).toEqual([]);
 		expect(after.skipped).toEqual([{ dir: perCwdAgentsDir, reason: CLEANUP_SKIP_REASON.DIVERGED }]);
+	});
+
+	// Widened gate: EVERY installed extension is grantable, not only the rows in
+	// the hand-maintained SIBLINGS registry (FRD acceptance criterion 3).
+	it("e2e widened gate: a settings package with no SIBLINGS row opens the grant", () => {
+		writeSettings(["npm:frida-pi-studio"]);
+		writeModels({ agents: { "codebase-analyzer": { extensions: ["frida-pi-studio"] } } });
+
+		syncBundledAgents(true);
+		expect(dest(ANALYZER)).toContain("extensions: [frida-pi-studio]");
+		expect(dest(ANALYZER)).toContain("isolated: false");
 	});
 });

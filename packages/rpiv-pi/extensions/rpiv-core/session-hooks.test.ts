@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("./package-checks.ts", () => ({
 	findMissingSiblings: vi.fn(() => []),
 	findInstalledSiblings: vi.fn(() => []),
+	// The widened grant gate agents-sync reads; empty ⇒ every config grant stays closed.
+	installedExtensionNameSet: vi.fn(() => new Set<string>()),
 }));
 vi.mock("./agents.ts", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("./agents.ts")>();

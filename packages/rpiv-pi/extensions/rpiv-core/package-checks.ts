@@ -12,6 +12,7 @@
  * settings-only rule.
  */
 
+import { extensionSourceNames } from "./agent-enablement.ts";
 import { SIBLINGS, type SiblingPlugin } from "./siblings.ts";
 import { readPiAgentSettings } from "./utils.ts";
 
@@ -33,7 +34,7 @@ function isLoaded(sibling: SiblingPlugin, loaded: LoadedSiblingSources | undefin
 }
 
 /** The settings file's string `packages` entries — `undefined` when there is no usable settings file. */
-function declaredPackages(): string[] | undefined {
+export function declaredPackages(): string[] | undefined {
 	const result = readPiAgentSettings();
 	if (!result) return undefined;
 	return result.packages.filter((e): e is string => typeof e === "string");
@@ -61,4 +62,18 @@ export function findMissingSiblings(loaded?: LoadedSiblingSources): SiblingPlugi
 export function findInstalledSiblings(loaded?: LoadedSiblingSources): SiblingPlugin[] {
 	const declared = declaredPackages();
 	return SIBLINGS.filter((s) => isInstalled(s, declared, loaded));
+}
+
+/**
+ * Every installed-extension SOURCE, deduped: the settings file's string
+ * `packages` entries first, then the loaded extension paths. ONE settings read
+ * per call — callers compute this once per pass (see `agents-sync.ts`).
+ */
+export function installedExtensionSources(loaded?: LoadedSiblingSources): string[] {
+	return [...new Set([...(declaredPackages() ?? []), ...(loaded?.extensionPaths ?? [])])];
+}
+
+/** Installed-extension NAMES — the grant gate — from `installedExtensionSources`. */
+export function installedExtensionNameSet(loaded?: LoadedSiblingSources): ReadonlySet<string> {
+	return new Set(installedExtensionSources(loaded).flatMap(extensionSourceNames));
 }

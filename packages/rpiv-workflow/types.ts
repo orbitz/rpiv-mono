@@ -254,6 +254,13 @@ export interface RunWorkflowOptions {
 	 */
 	resolveModel?: (id: { workflow: string; stage: string; skill: string }) => ModelSelection | undefined;
 	/**
+	 * Per-stage extension-grant resolver, injected by the embedder. Threaded onto
+	 * `RunContext.resolveExtensions` → every `StageSessionContext.extensions`; the
+	 * host resolves each name to a loadable source at child-session creation.
+	 * Undefined ⇒ no declared grant (ambient extension discovery only).
+	 */
+	resolveExtensions?: (id: { workflow: string; stage: string; skill: string }) => readonly string[] | undefined;
+	/**
 	 * Worktree-digest override for the validation-retry gate — threaded
 	 * onto `RunContext.worktreeDigest` → every `StageSessionContext.worktreeDigest`.
 	 * Undefined ⇒ the built-in `computeWorktreeDigest` (git + artifacts).
@@ -409,6 +416,13 @@ export interface RunContext {
 	 */
 	resolveModel?: (id: { workflow: string; stage: string; skill: string }) => ModelSelection | undefined;
 	/**
+	 * Per-stage extension-grant resolver, injected by the embedder (rpiv-pi maps
+	 * `defaults.extensions` ∪ `skills[skill].extensions`). Threaded onto every
+	 * `StageSessionContext.extensions`; the host maps each name to a loadable
+	 * source at child creation. Undefined ⇒ no declared grant.
+	 */
+	resolveExtensions?: (id: { workflow: string; stage: string; skill: string }) => readonly string[] | undefined;
+	/**
 	 * Host-injected reader that re-opens a persisted child-session JSONL and
 	 * returns its branch (`SessionManager.open(file).getBranch()` on the rpiv-pi
 	 * side, narrowed to `BranchEntry[]`). Consumed by the death-scene artifact
@@ -551,6 +565,13 @@ export interface StageSessionContext extends SessionContext {
 	 * ⇒ host default.
 	 */
 	model?: ModelSelection;
+	/**
+	 * Declared extension grant for this child session, resolved from
+	 * `RunContext.resolveExtensions`. NAMES, not paths — the host maps each to an
+	 * `additionalExtensionPaths` source and drops any unresolvable name. Undefined
+	 * ⇒ ambient discovery only.
+	 */
+	extensions?: readonly string[];
 	/**
 	 * Worktree-digest resolver threaded from `RunContext.worktreeDigest` — read
 	 * by the validation-retry mechanism-1 gate in `packages/rpiv-workflow/sessions/extraction.ts`

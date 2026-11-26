@@ -112,7 +112,10 @@ statically imported from the entry graph; a test enforces that.
 
 `/rpiv-setup` installs whichever of these eight packages are neither declared nor loaded, except
 `@juicesharp/rpiv-advisor`. That one is optional: nothing in rpiv-pi needs it, so a missing copy
-raises no banner and setup only names its `pi install` command:
+raises no banner and setup only names its `pi install` command. A row here is not needed to make
+an extension grantable: the `models.json` grant gate accepts any extension that is declared or
+loaded (`installedExtensionNameSet`). `pi-loop-police` and `pi-system-reminders` install like any
+other extension, and a grant that names them still opens.
 
 | Package | Provides |
 | --- | --- |

@@ -11,7 +11,6 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { installedExtensionNames } from "./agent-enablement.ts";
 import { safeJoin } from "./agents-allowlist.ts";
 import { type AgentInjectionContext, injectModelFrontmatter } from "./agents-inject.ts";
 import { MANIFEST_FILE, type Manifest, readManifest, sha256, writeManifest } from "./agents-manifest.ts";
@@ -24,7 +23,7 @@ import {
 	type SyncResult,
 } from "./agents-types.ts";
 import { loadModelsConfig } from "./models-config.ts";
-import { findInstalledSiblings, type LoadedSiblingSources } from "./package-checks.ts";
+import { installedExtensionNameSet, type LoadedSiblingSources } from "./package-checks.ts";
 import { BUNDLED_AGENTS_DIR } from "./paths.ts";
 import { toErrorMessage } from "./utils.ts";
 
@@ -82,7 +81,9 @@ function processSourceEntries(
 	// mid-pass would tear the recorded hashes and falsely flag agents
 	// diverged.
 	const injection: AgentInjectionContext = {
-		installedExtensions: installedExtensionNames(findInstalledSiblings(loaded).map((s) => s.pkg)),
+		// Widened gate: EVERY installed extension is grantable, not only the rows in
+		// the hand-maintained SIBLINGS registry. ONE settings read per pass.
+		installedExtensions: installedExtensionNameSet(loaded),
 	};
 
 	for (const entry of sourceEntries) {
@@ -328,7 +329,8 @@ export function cleanupPerCwdAgents(cwd: string, loaded?: LoadedSiblingSources):
 	// must use one settings read for the whole pass — the identical gate a
 	// sync pass with the same settings would have used.
 	const cleanupInjection: AgentInjectionContext = {
-		installedExtensions: installedExtensionNames(findInstalledSiblings(loaded).map((s) => s.pkg)),
+		// Same widened gate and one-read rule as processSourceEntries.
+		installedExtensions: installedExtensionNameSet(loaded),
 	};
 	for (const [name] of Object.entries(manifest)) {
 		const srcPath = safeJoin(BUNDLED_AGENTS_DIR, name);

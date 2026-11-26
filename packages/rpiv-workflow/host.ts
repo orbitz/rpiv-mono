@@ -151,6 +151,12 @@ export interface WorkflowHostContext {
 	spawnChild<T>(options: {
 		prompt: string;
 		model?: ModelSelection;
+		/**
+		 * Declared extension grant for this child — extension NAMES, mapped to loadable
+		 * sources by a host that supports grants. A host without the capability ignores
+		 * it; it never affects execution.
+		 */
+		extensions?: readonly string[];
 		signal?: AbortSignal;
 		reattach?: { sessionFile: string };
 		fork?: { sessionFile: string };

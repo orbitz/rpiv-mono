@@ -147,18 +147,63 @@ export function mergeFlowSeqAdditions(existing: string | undefined, additions: r
 	return items.length > 0 ? `[${items.join(", ")}]` : undefined;
 }
 
+/** Drop an `@version` / `@range` suffix from one package segment. */
+function stripVersion(segment: string): string {
+	return segment.replace(/@[^@/]*$/, "");
+}
+
 /**
- * Derive installed extension names from package spec strings:
- * `npm:@juicesharp/rpiv-warp` → `rpiv-warp` — the last path segment after
- * any protocol prefix, lowercased (the directory ↔ npm ↔ extension-name
- * family convention). Non-string entries are the caller's to filter.
+ * Every name a settings package spec or a loaded extension path answers to:
+ *
+ * - the npm short name — the segments after the last `node_modules` boundary
+ *   (scope dropped), or the spec itself when the source is a bare package spec;
+ * - the path-derived canonical name — `index.ts`/`index.js` map to their parent
+ *   directory, anything else to its basename minus a `.ts`/`.js` suffix.
+ *
+ * Mirrors pi-subagents' `extensionCanonicalNames` by the `node_modules` boundary
+ * alone, so this stays a pure string function: no `package.json` climb, no
+ * filesystem read, never throws.
  */
-export function installedExtensionNames(pkgs: readonly string[]): ReadonlySet<string> {
+export function extensionSourceNames(source: string): string[] {
+	const noProto = source.replace(/^[a-zA-Z][a-zA-Z0-9+.-]*:/, "");
+	const segments = noProto.split(/[\\/]/).filter((s) => s !== "" && s !== ".");
 	const names = new Set<string>();
-	for (const entry of pkgs) {
-		const noProto = entry.replace(/^[a-zA-Z][a-zA-Z0-9+.-]*:/, "");
-		const base = noProto.split("/").filter(Boolean).pop();
-		if (base !== undefined) names.add(base.toLowerCase());
+	const boundary = segments.lastIndexOf("node_modules");
+	const pkg =
+		boundary !== -1
+			? segments[boundary + 1]?.startsWith("@") === true
+				? segments[boundary + 2]
+				: segments[boundary + 1]
+			: undefined;
+	if (pkg !== undefined) {
+		names.add(stripVersion(pkg).toLowerCase());
+	} else if (!/^[.~/\\]/.test(noProto) && segments.length > 0) {
+		// A bare package spec (`pi-loop-police`, `@scope/pkg@^1`), not a path.
+		const short = segments[0]?.startsWith("@") === true ? segments[1] : segments[0];
+		if (short !== undefined) names.add(stripVersion(short).toLowerCase());
 	}
-	return names;
+	const base = segments[segments.length - 1];
+	if (base !== undefined) {
+		const canonical =
+			base === "index.ts" || base === "index.js"
+				? segments[segments.length - 2]
+				: stripVersion(base.replace(/\.(ts|js)$/, ""));
+		if (canonical !== undefined && canonical !== "") names.add(canonical.toLowerCase());
+	}
+	return [...names];
+}
+
+/**
+ * Map every installed-extension name to a loadable source (an `npm:` spec or a
+ * filesystem path). First writer wins, so a settings spec outranks a loaded path
+ * for the same extension — the spec is version-pinned and scope-explicit.
+ */
+export function buildExtensionSourceCatalog(sources: readonly string[]): Map<string, string> {
+	const catalog = new Map<string, string>();
+	for (const source of sources) {
+		for (const name of extensionSourceNames(source)) {
+			if (!catalog.has(name)) catalog.set(name, source);
+		}
+	}
+	return catalog;
 }
