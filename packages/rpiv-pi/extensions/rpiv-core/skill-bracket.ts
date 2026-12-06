@@ -18,25 +18,18 @@
  *    session-capture.ts).
  *  - Single nullable arm slot — Pi serializes turns; concurrent input cannot
  *    fire while agent_end is pending.
- *  - Restore baseline ALWAYS at agent_end (setModel persists to disk).
+ *  - Restore the pre-skill model and thinking level at agent_end.
  */
 
 import { type ExtensionAPI, type InputEvent, parseSkillBlock } from "@earendil-works/pi-coding-agent";
 import { loadModelsConfig, type ModelThinkingLevelValue } from "./models-config.ts";
-import {
-	applyEffectiveModel,
-	applyOrSkipIfStale,
-	type BaselineSnapshot,
-	getCapturedModel,
-	restoreBaseline,
-} from "./session-capture.ts";
+import { applyEffectiveModel, applyOrSkipIfStale, type BaselineSnapshot, restoreBaseline } from "./session-capture.ts";
 
 const SKILL_PREFIX = "/skill:";
 
 // `hasModelChange` tracks whether we actually called pi.setModel during arm —
 // at agent_end we skip the restore-setModel when no model change was applied
-// (thinking-only overrides), avoiding an unnecessary write to the on-disk
-// settings file.
+// (thinking-only overrides), avoiding an unnecessary model switch.
 let armedBaseline: BaselineSnapshot | undefined;
 
 /** Test reset — wired into test/setup.ts beforeEach. */
@@ -63,7 +56,7 @@ export function parseSkillInvocation(text: string): { name: string } | undefined
 }
 
 export function registerSkillBracket(pi: ExtensionAPI): void {
-	pi.on("input", async (event: InputEvent) => {
+	pi.on("input", async (event: InputEvent, ctx) => {
 		if (event.source !== "interactive") return { action: "continue" } as const;
 		const parsed = parseSkillInvocation(event.text);
 		if (!parsed) return { action: "continue" } as const;
@@ -78,7 +71,7 @@ export function registerSkillBracket(pi: ExtensionAPI): void {
 			const baselineThinking = pi.getThinkingLevel() as ModelThinkingLevelValue;
 			armedBaseline = {
 				thinking: baselineThinking,
-				model: getCapturedModel(),
+				model: ctx.model,
 				hasModelChange: false,
 			};
 

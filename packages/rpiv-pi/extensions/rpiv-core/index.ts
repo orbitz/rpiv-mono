@@ -44,11 +44,7 @@ export default function (pi: ExtensionAPI) {
 	// Warn-on-miss: surface models.json record-key typos (skills.committ,
 	// presets.buildd) that pass schema validation but silently never apply.
 	registerModelsConfigValidation(pi);
-	// Stage model/effort override: the session_start hook captures modelRegistry +
-	// current model + the foreground uiContext UNCONDITIONALLY (independent of
-	// rpiv-workflow). The detached executor (SdkWorkflowHost) borrows the captured
-	// registry/uiContext for per-child models — the workflow-path lifecycle latch
-	// is retired. The /skill: bracket below still consumes the capture.
+	// Capture the model registry for skills and workflow children, and the UI for workflow children.
 	registerSessionCapture(pi);
 	// Always-on lane dock (belowEditor) + dock editor + /lanes/^Q entry (launcher owns
 	// the registry). Independent of the rpiv-workflow sibling: the registry is populated
@@ -70,11 +66,7 @@ export default function (pi: ExtensionAPI) {
 	// re-loading child never double-subscribes. Dynamically imports the opt-in
 	// rpiv-warp sibling (degrades to a silent no-op when it is absent).
 	registerWorkflowQuestionWarpBridgeHook(pi);
-	// Standalone /skill: model/effort override bracket. MUST register AFTER
-	// registerSessionCapture so the bracket's `getCapturedModel()`
-	// read at input-arm time sees the populated baseline. The bracket's
-	// `input` + `agent_end` handlers are independent of rpiv-workflow's
-	// presence — they read models.json directly.
+	// Standalone skills read models.json directly. They do not need rpiv-workflow.
 	registerSkillBracket(pi);
 	// These rpiv-workflow-dependent registrars each dynamically
 	// `import("@juicesharp/rpiv-workflow")` (or its `/startup` sub-entry). Firing

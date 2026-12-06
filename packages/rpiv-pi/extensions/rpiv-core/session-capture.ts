@@ -1,17 +1,7 @@
 /**
- * session-capture — session_start capture of {modelRegistry, uiContext, model}
- * + shared model/effort apply/restore helpers.
- *
- * Captures modelRegistry, the current model, and the foreground UI context from
- * session_start's ExtensionContext (which exposes them) and stores them in
- * module scope. The detached executor (`SdkWorkflowHost`) borrows the captured
- * registry/UI to resolve per-child models at child-session creation; the
- * standalone `/skill:` bracket (skill-bracket.ts) borrows the captured model
- * plus the shared `applyEffectiveModel`/`restoreBaseline` helpers.
- *
- * Restoring the model is MANDATORY: setModel persists to the on-disk settings
- * file (runtime-traced), so an unrestored override permanently rewrites the
- * user's global default model.
+ * Capture the model registry and foreground UI at session start.
+ * The detached executor uses them to start child sessions. The standalone
+ * skill handler uses the registry to resolve a model override.
  *
  * Uses pi (ExtensionAPI) from closure — not WorkflowHostContext/WorkflowHost —
  * because pi persists across session replacements and is never invalidated.
@@ -33,12 +23,9 @@ export type CapturedModel = Parameters<ExtensionAPI["setModel"]>[0];
 // ---------------------------------------------------------------------------
 
 /**
- * Baseline snapshot captured at the start of an override scope (workflow or
- * skill bracket). Restored at scope end. `hasModelChange` tracks whether a
- * non-baseline override model was resolved and setModel was called — when
- * false, `restoreBaseline` skips the `setModel` call (avoiding an unnecessary
- * disk write for thinking-only overrides). `setModel` persists to the on-disk
- * settings file, so restoring is MANDATORY when a model change was applied.
+ * Model and thinking level before an override. `hasModelChange` indicates
+ * whether the handler called `setModel`. If it did not, restore only the
+ * thinking level.
  */
 export interface BaselineSnapshot {
 	thinking: ModelThinkingLevelValue;
@@ -47,8 +34,7 @@ export interface BaselineSnapshot {
 }
 
 // ---------------------------------------------------------------------------
-// Module-level state — captured from session_start, used by SdkWorkflowHost
-// (registry/UI) + the skill bracket (model). Reset by
+// Session state for SdkWorkflowHost and skill model resolution. Reset by
 // __resetSessionCaptureState() in test/setup.ts.
 // ---------------------------------------------------------------------------
 
@@ -70,14 +56,6 @@ let capturedModelRegistry: ModelRegistry | undefined;
 let capturedUiContext: ExtensionUIContext | undefined;
 
 /**
- * Current model captured from session_start ExtensionContext.model. Borrowed by
- * the standalone `/skill:` bracket as the restore baseline. Under detachment
- * every stage runs in an isolated child session, so a stage never re-fires the
- * launcher's session_start — the capture stays the real human's current model.
- */
-let capturedModel: CapturedModel | undefined;
-
-/**
  * Captured loaded-extension snapshot (loaded-siblings.ts shape) from session_start.
  * Read by `SdkWorkflowHost` to map a declared grant name onto a loadable source.
  */
@@ -87,7 +65,6 @@ let capturedLoadedSources: LoadedSiblingSources | undefined;
 export function __resetSessionCaptureState(): void {
 	capturedModelRegistry = undefined;
 	capturedUiContext = undefined;
-	capturedModel = undefined;
 	capturedLoadedSources = undefined;
 }
 
@@ -98,41 +75,28 @@ export function __resetSessionCaptureState(): void {
 // ---------------------------------------------------------------------------
 
 export function registerSessionCapture(pi: ExtensionAPI): void {
-	pi.on(
-		"session_start",
-		async (
-			_event: unknown,
-			ctx: { modelRegistry?: ModelRegistry; model?: CapturedModel; ui?: ExtensionUIContext },
-		) => {
-			// A detached child re-loads rpiv-core and re-fires this hook with
-			// its bound relay ui. Skip it — capturing the relay would re-point the
-			// launcher's captured foreground UI at a child (corrupting every later /wf,
-			// whose foreground children would bind a defunct relay). The launcher's own
-			// (real-ui) session_start is the only one that captures.
-			if (isLaneRelayUiContext(ctx.ui)) return;
-			if (ctx.modelRegistry) {
-				capturedModelRegistry = ctx.modelRegistry;
-			}
-			// Foreground UI for the detached executor — the real human's
-			// ctx.ui, bound to foreground children and tapped for the abort signal.
-			// (No authStorage / resourceLoader on ctx — absent from the SDK
-			// ExtensionContext; createAgentSession defaults them per child.)
-			if (ctx.ui) {
-				capturedUiContext = ctx.ui;
-			}
-			// ExtensionContext.model is the current model — the restore baseline
-			// the /skill: bracket reads. Refreshed on every session_start; under
-			// detachment a stage's isolated child never re-fires the launcher's
-			// session_start, so this stays the real human's current model.
-			if (ctx.model !== undefined) {
-				capturedModel = ctx.model;
-			}
-			// Loaded-extension snapshot for the child-grant catalog. Read from the
-			// ExtensionAPI handle (not ctx): getAllTools/getCommands expose each loaded
-			// extension's source path. Refreshed every launcher session_start.
-			capturedLoadedSources = readLoadedSiblingSources(pi);
-		},
-	);
+	pi.on("session_start", async (_event: unknown, ctx: { modelRegistry?: ModelRegistry; ui?: ExtensionUIContext }) => {
+		// A detached child re-loads rpiv-core and re-fires this hook with
+		// its bound relay ui. Skip it — capturing the relay would re-point the
+		// launcher's captured foreground UI at a child (corrupting every later /wf,
+		// whose foreground children would bind a defunct relay). The launcher's own
+		// (real-ui) session_start is the only one that captures.
+		if (isLaneRelayUiContext(ctx.ui)) return;
+		if (ctx.modelRegistry) {
+			capturedModelRegistry = ctx.modelRegistry;
+		}
+		// Foreground UI for the detached executor — the real human's
+		// ctx.ui, bound to foreground children and tapped for the abort signal.
+		// (No authStorage / resourceLoader on ctx — absent from the SDK
+		// ExtensionContext; createAgentSession defaults them per child.)
+		if (ctx.ui) {
+			capturedUiContext = ctx.ui;
+		}
+		// Loaded-extension snapshot for the child-grant catalog. Read from the
+		// ExtensionAPI handle (not ctx): getAllTools/getCommands expose each loaded
+		// extension's source path. Refreshed every launcher session_start.
+		capturedLoadedSources = readLoadedSiblingSources(pi);
+	});
 }
 
 /** Captured nominal `ModelRegistry` from session_start — borrowed by the detached
@@ -188,7 +152,7 @@ export async function applyOrSkipIfStale(fn: () => void | Promise<void>): Promis
 interface ApplyEffectiveModelOpts {
 	/** Canonical "provider/modelId" string from config override. Resolved internally via registry. */
 	overrideModel: string | undefined;
-	/** Already-resolved baseline Model object from session_start capture. */
+	/** Model before the override. */
 	baselineModel: CapturedModel | undefined;
 	/** Override thinking level from config. `undefined` = no override, use baseline. */
 	overrideThinking: ModelThinkingLevelValue | undefined;
@@ -256,10 +220,7 @@ export async function applyEffectiveModel(
 
 /**
  * Restore the baseline model + thinking at the end of an override scope.
- * Skips `setModel` when `base.hasModelChange === false` — pi.setModel persists
- * to the on-disk settings file even when called with the same value, so the
- * skip avoids an unnecessary disk write for thinking-only overrides.
- * Always restores thinking level.
+ * Skip `setModel` for a thinking-only override. Always restore the thinking level.
  * Soft-fails (warns, proceeds) when `setModel` returns false.
  */
 export async function restoreBaseline(pi: ExtensionAPI, base: BaselineSnapshot): Promise<void> {
@@ -270,9 +231,4 @@ export async function restoreBaseline(pi: ExtensionAPI, base: BaselineSnapshot):
 		}
 	}
 	pi.setThinkingLevel(base.thinking);
-}
-
-/** Return the captured baseline model from session_start, used by the standalone-skill bracket. */
-export function getCapturedModel(): CapturedModel | undefined {
-	return capturedModel;
 }

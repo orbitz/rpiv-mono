@@ -4,7 +4,6 @@ import { createLaneRelayUiContext } from "./lane-relay-ui.ts";
 import { __resetRunLaneRegistry, recordRun, SINGLE_UNIT_KEY } from "./run-lane-registry.ts";
 import {
 	__resetSessionCaptureState,
-	getCapturedModel,
 	getCapturedModelRegistry,
 	getCapturedUiContext,
 	registerSessionCapture,
@@ -30,7 +29,6 @@ function makePi(): { pi: ExtensionAPI; sessionStart: () => SessionStartHandler |
 	return { pi, sessionStart: () => handler };
 }
 
-const BASELINE_MODEL = { provider: "anthropic", id: "baseline" };
 const FAKE_UI = { notify: vi.fn(), setStatus: vi.fn() } as unknown as ExtensionUIContext;
 const makeRegistry = () => ({ find: vi.fn((p: string, m: string) => ({ provider: p, id: m })) });
 
@@ -42,42 +40,26 @@ describe("session-capture", () => {
 	it("__resetSessionCaptureState clears captured state", () => {
 		const { pi, sessionStart } = makePi();
 		registerSessionCapture(pi);
-		void sessionStart()?.({}, { modelRegistry: makeRegistry(), model: BASELINE_MODEL, ui: FAKE_UI });
+		void sessionStart()?.({}, { modelRegistry: makeRegistry(), ui: FAKE_UI });
 
 		__resetSessionCaptureState();
 
 		expect(getCapturedModelRegistry()).toBeUndefined();
-		expect(getCapturedModel()).toBeUndefined();
 		expect(getCapturedUiContext()).toBeUndefined();
 	});
 
 	describe("session_start capture", () => {
-		it("captures modelRegistry, the current model, and the foreground UI context", async () => {
+		it("captures the model registry and foreground UI", async () => {
 			const { pi, sessionStart } = makePi();
 			registerSessionCapture(pi);
 			const handler = sessionStart();
 			expect(handler).toBeDefined();
 
 			const registry = makeRegistry();
-			await handler!({}, { modelRegistry: registry, model: BASELINE_MODEL, ui: FAKE_UI });
+			await handler!({}, { modelRegistry: registry, ui: FAKE_UI });
 
 			expect(getCapturedModelRegistry()).toBe(registry);
-			expect(getCapturedModel()).toBe(BASELINE_MODEL);
 			expect(getCapturedUiContext()).toBe(FAKE_UI);
-		});
-
-		it("refreshes the captured model on every session_start", async () => {
-			const { pi, sessionStart } = makePi();
-			registerSessionCapture(pi);
-			const handler = sessionStart()!;
-			const registry = makeRegistry();
-
-			await handler({}, { modelRegistry: registry, model: BASELINE_MODEL });
-			expect(getCapturedModel()).toBe(BASELINE_MODEL);
-
-			const next = { provider: "openai", id: "o3-pro" };
-			await handler({}, { modelRegistry: registry, model: next });
-			expect(getCapturedModel()).toBe(next);
 		});
 
 		it("ignores absent fields (does not clobber a prior capture)", async () => {
@@ -86,12 +68,10 @@ describe("session-capture", () => {
 			const handler = sessionStart()!;
 			const registry = makeRegistry();
 
-			await handler({}, { modelRegistry: registry, model: BASELINE_MODEL, ui: FAKE_UI });
-			// A later session_start with no model/registry/ui must not wipe the capture.
+			await handler({}, { modelRegistry: registry, ui: FAKE_UI });
 			await handler({}, {});
 
 			expect(getCapturedModelRegistry()).toBe(registry);
-			expect(getCapturedModel()).toBe(BASELINE_MODEL);
 			expect(getCapturedUiContext()).toBe(FAKE_UI);
 		});
 
@@ -103,19 +83,16 @@ describe("session-capture", () => {
 			const handler = sessionStart()!;
 			const registry = makeRegistry();
 
-			// Root launcher captures the real UI.
-			await handler({}, { modelRegistry: registry, model: BASELINE_MODEL, ui: FAKE_UI });
+			await handler({}, { modelRegistry: registry, ui: FAKE_UI });
 
 			// A foreground child re-fires session_start with its branded relay ui — gated.
 			const relay = createLaneRelayUiContext(FAKE_UI, "child-run", SINGLE_UNIT_KEY);
 			const childRegistry = makeRegistry();
-			const childModel = { provider: "openai", id: "child-override" };
-			await handler({}, { modelRegistry: childRegistry, model: childModel, ui: relay });
+			await handler({}, { modelRegistry: childRegistry, ui: relay });
 
 			// Capture is unchanged — the relay never became the launcher's foreground UI.
 			expect(getCapturedUiContext()).toBe(FAKE_UI);
 			expect(getCapturedModelRegistry()).toBe(registry);
-			expect(getCapturedModel()).toBe(BASELINE_MODEL);
 			__resetRunLaneRegistry();
 		});
 	});
@@ -125,7 +102,7 @@ describe("session-capture", () => {
 			const { pi, sessionStart } = makePi();
 			registerSessionCapture(pi);
 			const registry = makeRegistry();
-			await sessionStart()!({}, { modelRegistry: registry, model: BASELINE_MODEL });
+			await sessionStart()!({}, { modelRegistry: registry });
 
 			expect(resolveModel("openai/o3-pro")).toEqual({ provider: "openai", id: "o3-pro" });
 			expect(registry.find).toHaveBeenCalledWith("openai", "o3-pro");

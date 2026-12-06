@@ -13,13 +13,24 @@ interface Handlers {
 	session_start?: (event: unknown, ctx: unknown) => Promise<unknown> | unknown;
 }
 
-function makePi(opts: { setModelResult?: boolean; baselineThinking?: string } = {}) {
+interface StubOptions {
+	setModelResult?: boolean;
+	baselineThinking?: string;
+	inputModel?: typeof BASELINE_MODEL;
+}
+
+function makePi(opts: StubOptions = {}) {
 	const handlers: Handlers = {};
 	const setModel = vi.fn(async () => opts.setModelResult ?? true);
 	const setThinkingLevel = vi.fn();
 	const pi = {
 		on: vi.fn((event: string, h: (...args: unknown[]) => unknown) => {
-			(handlers as Record<string, unknown>)[event] = h;
+			if (event === "input") {
+				handlers.input = (input) =>
+					h(input, { model: opts.inputModel ?? BASELINE_MODEL }) as ReturnType<NonNullable<Handlers["input"]>>;
+			} else {
+				(handlers as Record<string, unknown>)[event] = h;
+			}
 		}),
 		setModel,
 		setThinkingLevel,
@@ -34,7 +45,7 @@ function writeModels(config: unknown) {
 	writeFileSync(join(dir, "models.json"), JSON.stringify(config), "utf-8");
 }
 
-async function setupBracket(opts: { setModelResult?: boolean; baselineThinking?: string } = {}) {
+async function setupBracket(opts: StubOptions = {}) {
 	const fake = makePi(opts);
 	registerSessionCapture(fake.pi);
 	registerSkillBracket(fake.pi);
@@ -129,6 +140,17 @@ describe("skill-bracket — agent_end restoration", () => {
 
 		expect(setModel).toHaveBeenLastCalledWith(BASELINE_MODEL);
 		expect(setThinkingLevel).toHaveBeenLastCalledWith("low");
+	});
+
+	it("restores the new profile's model after a mid-session switch", async () => {
+		writeModels({ skills: { commit: { model: "zai/glm-4-7" } } });
+		const inputModel = { provider: "openai", id: "profile-model" };
+		const { handlers, setModel } = await setupBracket({ inputModel });
+
+		await handlers.input!({ text: "/skill:commit", source: "interactive" });
+		await handlers.agent_end!({});
+
+		expect(setModel.mock.calls).toEqual([[{ provider: "zai", id: "glm-4-7" }], [inputModel]]);
 	});
 
 	it("second agent_end after one cycle is a no-op", async () => {
