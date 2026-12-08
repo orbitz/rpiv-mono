@@ -11,6 +11,15 @@
 
 export * from "./collectors/index.ts";
 export {
+	type ArtifactMdOutcomeOpts,
+	type ArtifactReadFailure,
+	artifactBucketName,
+	artifactBucketOutcome,
+	artifactMdOutcome,
+	type FrontmatterDataParserOpts,
+	readArtifactFileOrFailure,
+} from "./factories.ts";
+export {
 	type GitCommitData,
 	type GitCommitOutput,
 	type GitHeadSnapshot,

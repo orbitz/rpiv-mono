@@ -152,8 +152,15 @@ export {
 	verifyShapeIssues,
 } from "./loop-constructors.ts";
 export {
+	type ArtifactMdOutcomeOpts,
+	type ArtifactReadFailure,
+	artifactBucketName,
+	artifactBucketOutcome,
+	artifactMdOutcome,
 	type DirectoryPathCollectorOpts,
 	directoryPathCollector,
+	type FrontmatterDataParserOpts,
+	frontmatterDataParser,
 	type GitCommitData,
 	type GitHeadSnapshot,
 	gitCommitCollector,
@@ -162,6 +169,7 @@ export {
 	gitHeadSnapshot,
 	jsonBodyParser,
 	noopCollector,
+	readArtifactFileOrFailure,
 	sideEffectOutcome,
 	type ToolCall,
 	type ToolCallCollectorOpts,

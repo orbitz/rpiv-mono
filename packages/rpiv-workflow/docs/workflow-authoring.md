@@ -727,6 +727,7 @@ Grouped by discovery model:
 |--------|---------------|---------------|
 | `jsonBodyParser` | `"json"` | `JSON.parse` of the primary `fs` artifact's body. |
 | `gitCommitParser` | `"git-commit"` | `GitCommitData` (sha, prevSha, subject, filesChanged). |
+| `frontmatterDataParser(opts?)` | `"artifact-md"` (default) | Factory — YAML frontmatter of the primary `fs` artifact as an object; compose `opts.parse` for typed shaping over the raw object, `opts.kind` to rename the discriminator. Degrades to `{}` on absent/unparseable frontmatter; fatal on a non-fs handle or an announced-but-missing file. |
 
 ### Custom outcomes
 
@@ -745,7 +746,7 @@ export const myCollector = defineCollector((ctx) => {
 
 Handle constructors: `fs(path)`, `url(href)`, `opaque(id)`, `inline(bytes, mime?)`.
 
-Composite outcomes: `sideEffectOutcome` (built from `noopCollector`), `gitCommitOutcome` (built from `gitCommitCollector` + `gitCommitParser`).
+Composite outcomes: `sideEffectOutcome` (built from `noopCollector`), `gitCommitOutcome` (built from `gitCommitCollector` + `gitCommitParser`), `artifactMdOutcome({ dirs?, kind?, parse? })` (factory — scans assistant text and file-write tool arguments for an announced `<dirs…>/<dir>/<file>.md` path via `transcriptPathCollector`, parses its frontmatter with `frontmatterDataParser`; elided `...` prose references never match), and `artifactBucketOutcome(bucket, opts?)` (factory — narrows the scan to ONE bucket segment `<dirs…>/<bucket>/<file>.md` AND publishes under `state.named[bucket]`; unsafe bucket names throw at construction). Both factories are layout-agnostic: directory prefixes arrive via `opts.dirs`, so no project convention is baked in.
 
 ## Analyzing skills before wiring
 
