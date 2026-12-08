@@ -114,7 +114,8 @@
 	},
 	"dependencies": {
 		"@juicesharp/rpiv-config": "^2.16.0",
-		"jiti": "^2.7.0"
+		"jiti": "^2.7.0",
+		"yaml": "^2.9.0"
 	},
 	"peerDependencies": {
 		"@earendil-works/pi-coding-agent": "*",

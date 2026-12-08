@@ -78,6 +78,14 @@ export {
 	type UnitEvent,
 } from "./events.ts";
 export {
+	extractFrontmatter,
+	type FrontmatterExtraction,
+	type FrontmatterReader,
+	readFrontmatterBlock,
+	readFrontmatterData,
+	readFrontmatterField,
+} from "./frontmatter.ts";
+export {
 	type Artifact,
 	type ArtifactHandle,
 	fs,

@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Added
+
+- **`extractFrontmatter(content)`** — splits markdown content into its frontmatter block and body, mirroring Pi's extraction rule (the first `\n---` closes the block; CRLF tolerated; leading BOM stripped). New exported types `FrontmatterExtraction`.
+- **`readFrontmatterBlock(content)`** — returns the raw YAML block text; `undefined` when no block is present.
+- **`readFrontmatterData(content)`** — reads every frontmatter key into a plain object; degrades to `{}` on absent or unparseable YAML. Never throws.
+- **`readFrontmatterField(content, key, who?, reader?)`** — reads one key through the default YAML arm or an injected `FrontmatterReader` (new exported type). Raises a `StagePreflightError` of kind `"invariant"` when a block IS present but the key is absent; malformed YAML yields `undefined` instead of a throw.
+
 ## [2.16.0] - 2026-11-26
 
 ### Added
