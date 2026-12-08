@@ -8,6 +8,7 @@
 - **`readFrontmatterBlock(content)`** — returns the raw YAML block text; `undefined` when no block is present.
 - **`readFrontmatterData(content)`** — reads every frontmatter key into a plain object; degrades to `{}` on absent or unparseable YAML. Never throws.
 - **`readFrontmatterField(content, key, who?, reader?)`** — reads one key through the default YAML arm or an injected `FrontmatterReader` (new exported type). Raises a `StagePreflightError` of kind `"invariant"` when a block IS present but the key is absent; malformed YAML yields `undefined` instead of a throw.
+- **`parseSliceRecords(content, who, opts?)`, `parseSliceCoverageUnits`, `sliceCovers`, `countSliceHeadings`, `deriveSliceNumber`, `findDesignSliceNumber`** — pure slice-record readers over the slice-map and design grammar, with derive-checked `slices:` / `slice_count` consistency (a mismatch halts, attributed to `who`), fence-aware `## Slice N:` heading counts, and design identity resolved from frontmatter `slice_n` before the filename `slice-<N>` token. New exported constants `SLICE_HEADING_RE`, `SLICE_DESIGN_SLICE_RE` and types `SliceRecord`, `CoverageUnit`, `SliceRecordsOpts`.
 
 ## [2.16.0] - 2026-11-26
 

@@ -74,6 +74,7 @@
 		"preview.ts",
 		"skill-contract.ts",
 		"skill-contracts/",
+		"slice-records.ts",
 		"routing.ts",
 		"runner/",
 		"semaphore.ts",

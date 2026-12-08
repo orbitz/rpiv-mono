@@ -214,6 +214,19 @@ export {
 	registerSkillContractsProvider,
 } from "./skill-contracts/index.ts";
 export {
+	type CoverageUnit,
+	countSliceHeadings,
+	deriveSliceNumber,
+	findDesignSliceNumber,
+	parseSliceCoverageUnits,
+	parseSliceRecords,
+	SLICE_DESIGN_SLICE_RE,
+	SLICE_HEADING_RE,
+	type SliceRecord,
+	type SliceRecordsOpts,
+	sliceCovers,
+} from "./slice-records.ts";
+export {
 	type LoopCapRow,
 	listArtifacts,
 	listRuns,
