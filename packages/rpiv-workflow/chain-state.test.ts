@@ -2,7 +2,7 @@
  * Tests for the collect-all fanout state effects:
  *
  *   - `applyCompletedStage` EARLY-RETURNS for fanout stages — the
- *     index-addressed `placeFanoutOutput` fold owns the produces channel, so a
+ *     index-addressed `placeFanoutOutput` fold owns named channels, so a
  *     push here would double-write. The idempotent acts-fanout primary-clear
  *     (`inheritsArtifacts === false`) still runs.
  *   - `placeFanoutOutput` pre-sizes the channel to `total` and fills it
@@ -62,12 +62,15 @@ const producesFanoutDef = (outcomeName = "audits"): StageDef =>
 	}) as unknown as StageDef;
 
 /** acts-fanout def — non-produces, optionally opting out of inheritance (terminal-like). */
-const actsFanoutDef = (inheritsArtifacts?: boolean): StageDef =>
+const actsFanoutDef = (inheritsArtifacts?: boolean, outcomeName?: string): StageDef =>
 	({
 		kind: "side-effect",
 		sessionPolicy: "fresh",
 		loop: { kind: "fanout" },
 		...(inheritsArtifacts !== undefined ? { inheritsArtifacts } : {}),
+		...(outcomeName !== undefined
+			? { outcome: { name: outcomeName, collector: { collect: () => ({ kind: "ok", artifacts: [] }) } } }
+			: {}),
 	}) as StageDef;
 
 /** A stage that fan-INs a channel — reads every accumulated entry. */
@@ -110,6 +113,12 @@ describe("applyCompletedStage — fanout (early-return)", () => {
 
 		expect(state.primaryArtifact).toBe(existing);
 		expect(state.named).toEqual({});
+	});
+
+	it("named acts-fanout: does NOT push the channel here (the fold owns it)", () => {
+		const state = freshState();
+		applyCompletedStage(state, actsFanoutDef(undefined, "digest"), "commit", fakeOutput());
+		expect(state.named.digest).toBeUndefined();
 	});
 });
 
@@ -155,6 +164,24 @@ describe("placeFanoutOutput — positional fill (gaps + sentinels tolerated)", (
 
 		expect(state.primaryArtifact).toBeUndefined();
 		expect(state.named).toEqual({});
+	});
+
+	it("named acts-fanout: fills positionally without rolling primary", () => {
+		const state = freshState();
+		const existing = fakeArtifact("entry.md");
+		state.primaryArtifact = existing;
+		const def = actsFanoutDef(undefined, "digest");
+		const first = fakeOutput();
+		const failed = failedOutput(meta, "unit 2 failed");
+
+		placeFanoutOutput(state, def, "commit", 0, 2, first);
+		placeFanoutOutput(state, def, "commit", 1, 2, failed);
+
+		const slot = state.named.digest as readonly (Output | undefined)[];
+		expect(slot.length).toBe(2);
+		expect(slot[0]).toBe(first);
+		expect(slot[1]).toBe(failed);
+		expect(state.primaryArtifact).toBe(existing);
 	});
 });
 

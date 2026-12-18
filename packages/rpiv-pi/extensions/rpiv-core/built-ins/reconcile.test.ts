@@ -619,6 +619,7 @@ describe("reconcile lane stage", () => {
 					wf,
 					stage,
 				)({
+					cwd: tmpDir,
 					output: undefined,
 					state: { named: { [channel]: [{ data: { verdict } }] } } as unknown as RunView,
 				}),
@@ -652,7 +653,7 @@ describe("reconcile lane stage", () => {
 		const gateRoute = (wf: string, named: Record<string, unknown[]>) => {
 			const e = findWorkflow(wf).edges.reconcile;
 			if (typeof e !== "function") throw new Error(`${wf} reconcile edge is not an EdgeFn`);
-			return String((e as EdgeFn)({ output: undefined, state: { named } as unknown as RunView }));
+			return String((e as EdgeFn)({ cwd: tmpDir, output: undefined, state: { named } as unknown as RunView }));
 		};
 		const fail = { data: { verdict: "fail" } };
 		const pass = { data: { verdict: "pass" } };

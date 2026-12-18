@@ -13,6 +13,11 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **A workflow child session can load a declared extension.** The child resource loader receives the grant through `additionalExtensionPaths`, so a run whose stage skill names an extension loads it. A granted name that is not installed is skipped with one warning, and the ambient denylist still applies.
 - **`/rpiv-models` no longer drops agent-axis fields.** Editing an agent's model or effort used to replace the whole entry, deleting its `extensions` and `tools` lists — and editing the defaults would have deleted the new global grant.
 - **Support for jujutsu (jj) working copies** in the skills, the bundled agents and the workflow VCS readers. Every helper, skill gate, agent playbook and workflow reader that assumed git now detects the backend once (`jj root`, else the git toplevel) and reads the working copy in git's `XY` grammar, so a jj workspace runs the same skills, agents and workflows with no on-the-fly improvisation.
+- **`implement` publishes a machine-readable terminal result.** Every terminal run ends with an `implement-result-v1` JSON block that names the status, plan, phase, feedback and changed-file count. Workflow routes can distinguish completed work, plan revisions and failures without parsing prose.
+
+### Fixed
+
+- **`validate` preserves manual acceptance item IDs.** Manual items use the `- [ ] <id>: <procedure>` shape in both the skill instructions and the report template, so the workflow coverage floor can match the evidence to the frozen item.
 
 ## [2.16.0] - 2026-11-26
 

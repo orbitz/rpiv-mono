@@ -6,7 +6,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { type EdgeContext, gate, marksReadsData, match, STOP, type Workflow } from "./api.ts";
+import { defineRoute, type EdgeContext, gate, marksReadsData, match, STOP, type Workflow } from "./api.ts";
 import type { Output } from "./output.ts";
 import { eq, gt } from "./predicates.ts";
 import { edgeIsDecision, nextStage } from "./routing.ts";
@@ -38,7 +38,7 @@ const makeState = (outputData?: Record<string, unknown>): RunState => ({
 
 const ctxOf = (outputData?: Record<string, unknown>): EdgeContext => {
 	const state = makeState(outputData);
-	return { output: state.output, state };
+	return { cwd: "/work", output: state.output, state };
 };
 
 const stage = (name: string) => ({
@@ -60,6 +60,23 @@ const baseStages = {
 // ---------------------------------------------------------------------------
 
 describe("nextStage", () => {
+	it("passes the run working directory to a decision edge", () => {
+		let seenCwd: string | undefined;
+		const workflow: Workflow = {
+			name: "cwd",
+			start: "a",
+			stages: baseStages,
+			edges: {
+				a: defineRoute(["b"], (ctx) => {
+					seenCwd = ctx.cwd;
+					return "b";
+				}),
+			},
+		};
+		expect(nextStage(workflow, "a", ctxOf())).toEqual({ kind: "next", stage: "b" });
+		expect(seenCwd).toBe("/work");
+	});
+
 	it("follows a string edge to the named target", () => {
 		const workflow: Workflow = {
 			name: "linear",
@@ -202,7 +219,7 @@ describe("match", () => {
 	// A ctx whose `state.named` carries a single channel — for the `from` source.
 	const ctxWithChannel = (channel: string, data: Record<string, unknown>): EdgeContext => {
 		const state = makeState();
-		return { output: state.output, state: { ...state, named: { [channel]: [channelOutput(data)] } } };
+		return { cwd: "/work", output: state.output, state: { ...state, named: { [channel]: [channelOutput(data)] } } };
 	};
 
 	it("routes a string enum field to the matching branch (strict ===, first match wins)", () => {

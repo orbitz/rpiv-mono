@@ -244,6 +244,7 @@ describe("gate", () => {
 
 	const ctxWithCount = (n: number) =>
 		({
+			cwd: "/work",
 			output: {
 				kind: "artifact-md",
 				artifacts: [],
@@ -264,6 +265,7 @@ describe("gate", () => {
 	it("falls back to the last branch when value is missing (treats as NaN)", () => {
 		expect(
 			pick({
+				cwd: "/work",
 				output: {
 					kind: "artifact-md",
 					artifacts: [],
@@ -276,12 +278,13 @@ describe("gate", () => {
 	});
 
 	it("falls back to the last branch when output is undefined", () => {
-		expect(pick({ output: undefined, state: {} as never })).toBe("commit");
+		expect(pick({ cwd: "/work", output: undefined, state: {} as never })).toBe("commit");
 	});
 
 	it("falls back to the last branch when value coerces to NaN (non-numeric field)", () => {
 		expect(
 			pick({
+				cwd: "/work",
 				output: {
 					kind: "artifact-md",
 					artifacts: [],
@@ -322,6 +325,7 @@ describe("gate", () => {
 		const fn = gate("count", { high: gt(10) }, "low");
 		const ctx = (n: unknown) =>
 			({
+				cwd: "/work",
 				output: {
 					kind: "x",
 					artifacts: [],
@@ -356,6 +360,7 @@ describe("defineRoute", () => {
 		const fn = defineRoute(["good", "bad"], (ctx) => ((ctx.output?.data as { ok?: boolean })?.ok ? "good" : "bad"));
 		expect(
 			fn({
+				cwd: "/work",
 				output: {
 					kind: "test",
 					artifacts: [],

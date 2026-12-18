@@ -183,6 +183,7 @@ describe("vet workflow", () => {
 
 	const ctxWithBlockers = (blockers_count: number) =>
 		({
+			cwd: "/work",
 			output: {
 				kind: "artifact-md",
 				artifacts: [],
@@ -216,7 +217,7 @@ describe("vet workflow", () => {
 			// rejects a missing field before routing. If it somehow reaches the gate,
 			// Number(undefined)=NaN satisfies neither gt(0) nor eq(0) → fallback (commit).
 			const edge = findEdge();
-			expect(edge({ output: undefined, state: {} as RunView })).toBe("commit");
+			expect(edge({ cwd: "/work", output: undefined, state: {} as RunView })).toBe("commit");
 		});
 	});
 
@@ -720,6 +721,7 @@ describe("build audit-drop fixes", () => {
 		// which is the channel the gate must read.
 		const routeData = (data: Record<string, unknown>) =>
 			edge("validate")({
+				cwd: "/work",
 				output: undefined,
 				state: { named: { validation: [{ data }] } } as unknown as RunView,
 			});
@@ -789,6 +791,7 @@ describe("build audit-drop fixes", () => {
 			// before the gate re-folds — a fix is re-verified end-to-end.
 			expect(
 				edge("validate-fix")({
+					cwd: "/work",
 					output: undefined,
 					state: { named: { remediation: [{ data: { changed: true } }] } } as unknown as RunView,
 				}),
@@ -797,15 +800,16 @@ describe("build audit-drop fixes", () => {
 		it("STOPs when remediation left the tree unchanged — re-validating is provably futile", () => {
 			expect(
 				edge("validate-fix")({
+					cwd: "/work",
 					output: undefined,
 					state: { named: { remediation: [{ data: { changed: false } }] } } as unknown as RunView,
 				}),
 			).toBe("stop");
 		});
 		it("proceeds on a MISSING remediation signal — degrade on no signal, never stop", () => {
-			expect(edge("validate-fix")({ output: undefined, state: { named: {} } as unknown as RunView })).toBe(
-				"implement-scope-check",
-			);
+			expect(
+				edge("validate-fix")({ cwd: "/work", output: undefined, state: { named: {} } as unknown as RunView }),
+			).toBe("implement-scope-check");
 		});
 		it("validate-fix declares implement-scope-check and stop as targets", () => {
 			expect([...(edge("validate-fix").targets ?? [])].sort()).toEqual(["implement-scope-check", "stop"]);
@@ -828,6 +832,7 @@ describe("build audit-drop fixes", () => {
 				dimVerdict("correctness", true, { risk_rulings: [{ id: "r1", pass: false }] }),
 			];
 			const next = edge("plan-demote")({
+				cwd: "/work",
 				output: undefined,
 				state: {
 					named: { "plan-verdicts": verdicts, "plan-cite-check": [dimVerdict("structure", true)] },
@@ -842,6 +847,7 @@ describe("build audit-drop fixes", () => {
 				dimVerdict("correctness", true, { risk_rulings: [{ id: "r1", pass: true }] }),
 			];
 			const next = edge("plan-demote")({
+				cwd: "/work",
 				output: undefined,
 				state: {
 					named: { "plan-verdicts": verdicts, "plan-cite-check": [dimVerdict("structure", true)] },
@@ -856,6 +862,7 @@ describe("build audit-drop fixes", () => {
 				dimVerdict("correctness", true, { risk_rulings: [{ id: "r2", pass: false }] }),
 			];
 			const next = edge("code-demote")({
+				cwd: "/work",
 				output: undefined,
 				state: {
 					named: { "code-verdicts": verdicts, "code-cite-check": [dimVerdict("structure", true)] },
@@ -873,6 +880,7 @@ describe("build audit-drop fixes", () => {
 
 		it("plan-grade routes to plan-snapshot when plan-cite-check fails, despite dimensions + risk flags passing", () => {
 			const next = edge("plan-demote")({
+				cwd: "/work",
 				output: undefined,
 				state: {
 					named: { "plan-verdicts": allPass, "plan-cite-check": [dimVerdict("structure", false)] },
@@ -883,6 +891,7 @@ describe("build audit-drop fixes", () => {
 
 		it("code-grade routes to code-snapshot when code-cite-check fails", () => {
 			const next = edge("code-demote")({
+				cwd: "/work",
 				output: undefined,
 				state: {
 					named: { "code-verdicts": allPass, "code-cite-check": [dimVerdict("structure", false)] },
@@ -924,7 +933,7 @@ describe("build audit-drop fixes", () => {
 	// is the SAME the grade edge uses, so "skip" ≡ "grade then pass", minus waste.
 	describe("re-grade skip on the deterministic-floor edge (P2)", () => {
 		const routeFrom = (stage: string, named: Record<string, unknown>) =>
-			edge(stage)({ output: undefined, state: { named } as unknown as RunView });
+			edge(stage)({ cwd: "/work", output: undefined, state: { named } as unknown as RunView });
 
 		it("slice-check skips straight to slice-design when structure + design-readiness already pass", () => {
 			expect(
@@ -1050,7 +1059,7 @@ describe("build audit-drop fixes", () => {
 			) as { rows: Array<StageRow | RoutingRow> }
 		).rows;
 		const routeFrom = (stage: string, named: Record<string, unknown>) =>
-			edge(stage)({ output: undefined, state: { named } as unknown as RunView });
+			edge(stage)({ cwd: "/work", output: undefined, state: { named } as unknown as RunView });
 
 		it("folds the excerpted trail rows in order and reproduces every recorded cite-check routing decision", () => {
 			const named: Record<string, Output[]> = {};
@@ -1539,7 +1548,7 @@ describe("ship workflow (lightweight /wf preset)", () => {
 		const route = (named: Record<string, unknown[]>) => {
 			const e = findWorkflow("ship").edges.validate;
 			if (typeof e !== "function") throw new Error("ship validate edge is not an EdgeFn");
-			return (e as EdgeFn)({ output: undefined, state: { named } as unknown as RunView });
+			return (e as EdgeFn)({ cwd: "/work", output: undefined, state: { named } as unknown as RunView });
 		};
 		const fail = { data: { verdict: "fail", blockers: [{ id: "b1", command: "npx vitest run", file: "a.ts" }] } };
 
@@ -1578,6 +1587,7 @@ describe("ship workflow (lightweight /wf preset)", () => {
 		const route = (verdict: string) =>
 			String(
 				(e as EdgeFn)({
+					cwd: "/work",
 					output: undefined,
 					state: { named: { "implement-scope-check": [{ data: { verdict } }] } } as unknown as RunView,
 				}),
@@ -1810,6 +1820,7 @@ describe("build edges — implement-scope-check sits between implement and valid
 	const route = (stage: string, named: Record<string, unknown>): string =>
 		String(
 			edge(stage)({
+				cwd: "/work",
 				output: undefined,
 				state: { named } as unknown as RunView,
 			}),

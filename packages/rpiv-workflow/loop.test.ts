@@ -300,6 +300,67 @@ describe("loop driver — fanout", () => {
 		expect(rows[2]).toMatchObject({ stage: "apply (phase-2)", role: "produce", unitIndex: 1 });
 	});
 
+	it("acts + fanout publishes named unit outcomes positionally", async () => {
+		writeFile(".rpiv/artifacts/reviews/rev.md");
+		const chain = createMockSessionChain({
+			cwd: tmpDir,
+			steps: [
+				{ branch: [mockAssistantMessage("wrote .rpiv/artifacts/reviews/rev.md")] },
+				{ branch: [mockAssistantMessage("did 1")] },
+				{ branch: [mockAssistantMessage("did 2")] },
+			],
+		});
+		const digestOutcome: Outcome<unknown, "digest", { unit: string | null }> = {
+			name: "digest",
+			collector: { collect: () => ({ kind: "ok", artifacts: [] }) },
+			parser: {
+				parse: (ctx) => ({
+					kind: "ok",
+					payload: { kind: "digest", data: { unit: ctx.unitLabel ?? null } },
+				}),
+			},
+		};
+		const consume = produces.script({
+			run: ({ state }) => {
+				const rows = (state.named.digest ?? []).filter((row): row is Output => row !== undefined);
+				return {
+					kind: "json",
+					artifacts: [],
+					data: { count: rows.length, units: rows.map((row) => (row.data as { unit?: string }).unit) },
+				};
+			},
+		});
+
+		const result = await runWorkflow(chain.ctx, {
+			workflow: {
+				name: "named-acts-fanout",
+				start: "review",
+				stages: {
+					review: produces({ outcome: mdOutcome("reviews") }),
+					apply: acts({ loop: fanout({ units: phaseFanout }), outcome: digestOutcome }),
+					consume,
+				},
+				edges: {
+					review: "apply",
+					apply: defineRoute(["consume", "stop"], ({ state }) => {
+						const rows = state.named.digest ?? [];
+						return rows.length === 2 && rows.every((row) => row !== undefined) ? "consume" : "stop";
+					}),
+					consume: "stop",
+				},
+			},
+			input: "x",
+		});
+
+		expect(result.success).toBe(true);
+		// 1 review + 2 side-effect units + 1 script consumer.
+		expect(result.stagesCompleted).toBe(4);
+		expect(readRows().at(-1)).toMatchObject({
+			stage: "consume",
+			output: { data: { count: 2, units: ["phase 1/2", "phase 2/2"] } },
+		});
+	});
+
 	it("FanoutFn throw halts the stage, attributed to the stage; failure row carries unit-free identity", async () => {
 		writeFile(".rpiv/artifacts/reviews/rev.md");
 		const boom: FanoutFn = () => {

@@ -201,7 +201,7 @@ describe("plan/code demote route edges (plan-grade → plan-demote simple hop)",
 		return e as EdgeFn;
 	};
 	const route = (stage: string, named: Record<string, unknown>) =>
-		edge(stage)({ output: undefined, state: { named } as unknown as RunView });
+		edge(stage)({ cwd: "/work", output: undefined, state: { named } as unknown as RunView });
 	const chan = (rel: string, data?: Record<string, unknown>): Output =>
 		({ artifacts: [{ handle: fsHandle(rel) }], data, kind: "", meta: {} }) as unknown as Output;
 	const verdict = (dimension: string, pass: boolean, extra: Record<string, unknown> = {}): Output =>

@@ -61,6 +61,10 @@ _Optional subsection — include when risks not covered by the plan surface (mis
    - [ ] {verifiable step}
    - [ ] {verifiable step}
 
+{When the `--acceptance` inventory has manual items, record each one as:}
+
+- [ ] {acceptance item id}: {the item's procedure, verbatim}
+
 {Or, when the plan has no manual criteria:}
 
 None — {one-line reason, e.g., "the plan explicitly requires no functional changes, only documentation and tests."}

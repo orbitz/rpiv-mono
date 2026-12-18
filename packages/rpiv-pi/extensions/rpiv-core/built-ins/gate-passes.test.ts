@@ -347,7 +347,7 @@ describe("build adaptive gate scaling (tier / roster / freshness / confirm)", ()
 			data: { dimension, pass, severity: pass ? "none" : "medium", ...extra },
 		}) as unknown as Output;
 	const route = (stage: string, named: Record<string, unknown>) =>
-		edge(stage)({ output: undefined, state: { named } as unknown as RunView });
+		edge(stage)({ cwd: "/work", output: undefined, state: { named } as unknown as RunView });
 	const gradeLabels = async (stage: string, named: Record<string, unknown>) => {
 		const loop = build().stages[stage]?.loop;
 		if (loop?.kind !== "fanout") throw new Error(`build ${stage} stage has no fanout loop`);
@@ -773,7 +773,7 @@ describe("grade panel unit-failed routing (dimension-bearing sentinels)", () => 
 		({ artifacts: [], kind: "failed", meta: {}, data: { reason, dimension } }) as unknown as Output;
 	const state = (named: Record<string, unknown>) => ({ named }) as unknown as RunView;
 	const route = (stage: string, named: Record<string, unknown>) =>
-		edge(stage)({ output: undefined, state: state(named) });
+		edge(stage)({ cwd: "/work", output: undefined, state: state(named) });
 
 	const PLAN = ".rpiv/artifacts/plans/p.md";
 	const PLAN_DIMS = ["actionability", "architecture-fit", "completeness", "correctness", "pattern-following"];
@@ -907,7 +907,7 @@ describe("grade panel unit-failed routing (dimension-bearing sentinels)", () => 
 			plans: [chan(PLAN)],
 			"ship-verdicts": [verdict("completeness", true), verdict("correctness", true), sentinel("architecture-fit")],
 		});
-		expect(shipEdge({ state: s, output: undefined })).toBe("stop");
+		expect(shipEdge({ cwd: "/work", state: s, output: undefined })).toBe("stop");
 		expect(takeRouteNote(shipEdge)).toBe("unit-failed: architecture-fit produced no verdict");
 	});
 });

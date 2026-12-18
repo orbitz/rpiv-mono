@@ -165,12 +165,13 @@ function lastReal(slot: readonly (Output | undefined)[]): Output | undefined {
  *   - kind "produces"            → first artifact wins the rolling slot; the
  *                                  full Output appends onto state.named[key].
  *   - inheritsArtifacts === false → clear the slot (terminal()).
- *   - other side-effect          → leave the slot untouched.
+ *   - other side-effect          → leave the slot untouched unless its outcome
+ *                                  is explicitly named, which publishes there.
  */
 export function applyCompletedStage(state: RunState, def: StageDef, stageName: string, output: Output): void {
-	// Fanout owns its channel through the index-addressed `placeFanoutOutput`
-	// fold (foldFanoutCompletion), so the produces-channel push here would
-	// double-write. Early-return for fanout. But the acts/side-effect
+	// Fanout owns its named channels through the index-addressed
+	// `placeFanoutOutput` fold (foldFanoutCompletion), so a channel push here
+	// would double-write. Early-return for fanout. But the acts/side-effect
 	// PRIMARY-CLEAR (`inheritsArtifacts === false`) is IDEMPOTENT (it only sets
 	// primary = undefined), so run it here for fanout TOO: the SEQUENTIAL path (a
 	// resumed/non-pristine acts-fanout that routes through `step` → `dispatchUnit`
@@ -232,7 +233,9 @@ function clearPrimaryForActs(state: RunState, def: StageDef): void {
 //   • produces-fanout (collecting): pre-size the channel slot to `total`, assign
 //     the unit's output at its declared `index`; set primaryArtifact from
 //     artifacts[0] unless this is a failed sentinel (no artifacts).
-//   • acts-fanout (side-effect, def.kind !== "produces"): no channel; mirror the
+//   • acts-fanout with an explicitly named outcome: the same pre-sized,
+//     index-addressed channel fill, without a primary-artifact roll.
+//   • acts-fanout without a named outcome: no channel; mirror the
 //     applyCompletedStage `inheritsArtifacts === false ⇒ clear primary` rule so
 //     today's acts-fanout semantics are preserved.
 // Called ONLY by foldFanoutCompletion (live + resume).
@@ -244,17 +247,18 @@ export function placeFanoutOutput(
 	total: number,
 	output: Output,
 ): void {
-	if (def.kind === "produces") {
-		const key = resolvePublishName(def, stageName);
+	const key = def.kind === "produces" ? resolvePublishName(def, stageName) : actsPublishName(def);
+	if (key !== undefined) {
 		let slot = state.named[key];
 		if (!slot || slot.length !== total) {
 			slot = new Array<Output | undefined>(total) as Output[];
 			state.named[key] = slot;
 		}
 		slot[index] = output;
+	}
+	if (def.kind === "produces") {
 		const next = output.artifacts[0];
 		if (next && !isFailedOutput(output)) state.primaryArtifact = next;
-		return;
 	}
 	// acts/side-effect fanout — same primary-clear rule as the sequential path.
 	clearPrimaryForActs(state, def);

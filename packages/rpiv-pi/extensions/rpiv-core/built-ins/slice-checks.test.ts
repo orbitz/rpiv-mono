@@ -669,6 +669,7 @@ describe("build slice-check (deterministic floor)", () => {
 		const edge = findWorkflow("build").edges["slice-check"];
 		if (typeof edge !== "function") throw new Error("build slice-check edge is not a function");
 		const next = (edge as EdgeFn)({
+			cwd: tmpDir,
 			output: undefined,
 			state: {
 				named: {

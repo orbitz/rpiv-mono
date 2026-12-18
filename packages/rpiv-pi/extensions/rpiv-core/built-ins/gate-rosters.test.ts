@@ -254,7 +254,7 @@ describe("plan/code gate risk-ruling evidence + verify-at-implement duty (phase 
 			data: { dimension, pass, severity: pass ? "none" : "medium", ...extra },
 		}) as unknown as Output;
 	const route = (stage: string, named: Record<string, unknown>) =>
-		edge(stage)({ output: undefined, state: { named } as unknown as RunView });
+		edge(stage)({ cwd: "/work", output: undefined, state: { named } as unknown as RunView });
 	const gradeLabels = async (stage: string, named: Record<string, unknown>) => {
 		const loop = build().stages[stage]?.loop;
 		if (loop?.kind !== "fanout") throw new Error(`build ${stage} stage has no fanout loop`);
@@ -527,7 +527,7 @@ describe("risk-rulings panel unit (split out of correctness)", () => {
 	const edge = (stage: string, named: Record<string, unknown>) => {
 		const e = build().edges[stage];
 		if (typeof e !== "function") throw new Error(`build ${stage} edge is not a function`);
-		return (e as EdgeFn)({ output: undefined, state: { named } as unknown as RunView });
+		return (e as EdgeFn)({ cwd: "/work", output: undefined, state: { named } as unknown as RunView });
 	};
 	const FIVE = ["actionability", "architecture-fit", "completeness", "correctness", "pattern-following"];
 	const passingFive = () => FIVE.map((d) => verdict(d, true));

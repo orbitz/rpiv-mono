@@ -370,6 +370,17 @@ describe("bundled skill contracts", () => {
 		expect(reads?.plans?.meta?.artifactKind).toBe("plan");
 	});
 
+	it("implement declares its workflow result format without a produces.data channel", () => {
+		const contract = declared.get("implement");
+		expect(contract?.produces?.meta?.resultFormat).toBe("implement-result-v1");
+		expect(contract?.produces?.data).toBeUndefined();
+		const body = readFileSync(join(BUNDLED_SKILLS_DIR, "implement", "SKILL.md"), "utf-8");
+		expect(body).toContain("~~~implement-result");
+		expect(body).toContain('"status": "completed"');
+		expect(body).toContain('"status": "needs_revision"');
+		expect(body).toContain("Use `failed` for every other terminal failure");
+	});
+
 	it("design, plan, and blueprint require a status:ready upstream via consumes.data", () => {
 		for (const skill of ["design", "plan", "blueprint"]) {
 			const data = declared.get(skill)?.consumes?.data as

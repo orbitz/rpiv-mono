@@ -9,6 +9,7 @@ contract:
     kind: side-effect
     meta:
       effect: code-mutation
+      resultFormat: implement-result-v1
   consumes:
     reads:
       plans:
@@ -150,6 +151,29 @@ In **single-phase mode**, ignore checkmarks outside the named phase entirely —
 
 Remember: You're implementing a solution, not just checking boxes. Keep the end goal in mind and maintain forward momentum.
 
+## Workflow Result
+
+Every terminal run ends with one tilde-fenced `implement-result` JSON block. Put the block after the human closing text, as the last content in the final assistant message. Do not emit the block for intermediate progress.
+
+```text
+~~~implement-result
+{
+  "format": "implement-result-v1",
+  "status": "needs_revision",
+  "plan_path": ".rpiv/artifacts/plans/{filename}.md",
+  "phase": 1,
+  "feedback": "The plan change or failure reason, or null",
+  "files_changed": 0
+}
+~~~
+```
+
+- Use `completed` only when every in-scope phase is done. Use `needs_revision` when the plan must change before work continues. Use `failed` for every other terminal failure.
+- `phase` is the affected phase number, or `null` when no single phase owns the result.
+- `feedback` is a concise instruction for `revise` when the status is `needs_revision`. Otherwise, it is the failure reason or `null`.
+- `files_changed` counts the files this run changed. It does not count tests.
+- Emit valid JSON with double quotes, no comments, and no trailing commas. Emit exactly one block.
+
 ## Present and Chain
 
 When the last in-scope phase is complete, print the **completion** closing block:
@@ -170,6 +194,17 @@ Please review the diff and let me know if anything should reopen a phase.
 **Next step:** `/skill:validate .rpiv/artifacts/plans/{filename}.md` — verify the implementation against the plan's success criteria before committing.
 
 > 🆕 Tip: start a fresh session with `/new` first — chained skills work best with a clean context window.
+
+~~~implement-result
+{
+  "format": "implement-result-v1",
+  "status": "completed",
+  "plan_path": ".rpiv/artifacts/plans/{filename}.md",
+  "phase": {N},
+  "feedback": null,
+  "files_changed": {M}
+}
+~~~
 ```
 
 If the run was paused mid-plan rather than completed, print the **paused** variant instead:
@@ -187,9 +222,20 @@ Please review what landed and let me know if anything needs to change before res
 
 💬 Follow-up: surface code/plan mismatches inline via the `ask_user_question` flow ("Follow the plan / Skip this change / Update the plan") — that is implement's only in-skill follow-up surface. For plan-level changes run `/skill:revise <plan-path>` first.
 
-**Next step:** `/skill:create-handoff` — capture in-flight state so the next session can resume cleanly via `/skill:resume-handoff`.
+**Next step:** `/skill:revise .rpiv/artifacts/plans/{filename}.md "{concise revision instruction}"`, then `/skill:implement .rpiv/artifacts/plans/{filename}.md Phase {N}`.
 
 > 🆕 Tip: start a fresh session with `/new` first — chained skills work best with a clean context window.
+
+~~~implement-result
+{
+  "format": "implement-result-v1",
+  "status": "needs_revision",
+  "plan_path": ".rpiv/artifacts/plans/{filename}.md",
+  "phase": {N},
+  "feedback": "{concise revision instruction}",
+  "files_changed": {M}
+}
+~~~
 ```
 
 ## Handle Follow-ups

@@ -12,6 +12,10 @@
 - **`artifactMdOutcome(opts?)`, `artifactBucketOutcome(bucket, opts?)`, `frontmatterDataParser(opts?)`, `artifactBucketName`, `readArtifactFileOrFailure`** — layout-agnostic announced-markdown outcome factories: transcript/tool-argument scan for an announced `<dirs…>/<dir>/<file>.md` path plus frontmatter parsing into the typed data channel; the bucket variant narrows to one bucket and publishes under `state.named[bucket]`. Unsafe bucket names throw a construction-time halt; unreadable files surface as `ArtifactReadFailure` values. New exported types `ArtifactMdOutcomeOpts`, `FrontmatterDataParserOpts`, `ArtifactReadFailure`.
 - `yaml` added to the package `dependencies` (caret major matching the version the Pi host itself resolves), powering the frontmatter readers.
 
+### Fixed
+
+- **Decision edges receive the run working directory.** `EdgeContext.cwd` now carries the same root as script and fanout contexts, and the chain runner passes it at the single `nextStage` call site. Routes can resolve relative artifact paths without guessing the working directory.
+
 ## [2.16.0] - 2026-11-26
 
 ### Added

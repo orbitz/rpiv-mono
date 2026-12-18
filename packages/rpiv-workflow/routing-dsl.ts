@@ -16,6 +16,11 @@ import type { NumericPredicate } from "./predicates.ts";
  * both via `opts.readsData`).
  */
 export interface EdgeContext {
+	/** The run's working directory — the base every relative artifact path
+	 *  resolves against. Mirrors `ScriptContext.cwd` / `FanoutContext.cwd`:
+	 *  a route that reads a published artifact file needs the same identity
+	 *  the script arms get. */
+	cwd: string;
 	output: Output | undefined;
 	state: RunView;
 }

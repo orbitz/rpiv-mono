@@ -56,7 +56,7 @@ export async function advanceChain(
 	run.visited.add(currentName);
 
 	const wasDecision = edgeIsDecision(run.workflow, currentName);
-	const result = nextStage(run.workflow, currentName, { output: run.state.output, state: run.state });
+	const result = nextStage(run.workflow, currentName, { cwd: run.cwd, output: run.state.output, state: run.state });
 
 	if (result.kind === "err") {
 		return haltOnRoutingError(hostCtx, run, currentName, result.reason);

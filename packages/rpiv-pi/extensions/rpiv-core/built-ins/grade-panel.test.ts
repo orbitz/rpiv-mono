@@ -483,14 +483,14 @@ describe("ship grade panel (tier-independent roster bypass)", () => {
 					verdict("architecture-fit", false),
 				],
 			});
-			expect(edge({ state: s, output: undefined })).toBe("stop");
+			expect(edge({ cwd: "/work", state: s, output: undefined })).toBe("stop");
 			expect(takeRouteNote(edge)).toBe("completeness failed (medium), architecture-fit failed (high)");
 		});
 
 		it("grade stop on an empty verdict channel names the stale-verdict cause", () => {
 			const edge = edgeOf("grade");
 			const s = state({ plans: [dataOut(PLAN)], "ship-verdicts": [] });
-			expect(edge({ state: s, output: undefined })).toBe("stop");
+			expect(edge({ cwd: "/work", state: s, output: undefined })).toBe("stop");
 			expect(takeRouteNote(edge)).toBe("no fresh verdicts for the current plan");
 		});
 
@@ -504,7 +504,7 @@ describe("ship grade panel (tier-independent roster bypass)", () => {
 					verdict("architecture-fit", true),
 				],
 			});
-			expect(edge({ state: s, output: undefined })).toBe("implement");
+			expect(edge({ cwd: "/work", state: s, output: undefined })).toBe("implement");
 			expect(takeRouteNote(edge)).toBeUndefined();
 		});
 
@@ -518,7 +518,7 @@ describe("ship grade panel (tier-independent roster bypass)", () => {
 					},
 				],
 			});
-			expect(edge({ state: s, output: undefined })).toBe("stop");
+			expect(edge({ cwd: "/work", state: s, output: undefined })).toBe("stop");
 			expect(takeRouteNote(edge)).toBe("plan citation check failed (2 findings)");
 		});
 
@@ -529,7 +529,7 @@ describe("ship grade panel (tier-independent roster bypass)", () => {
 					{ artifacts: [], data: { dimension: "structure", pass: true, severity: "none", findings: [] } },
 				],
 			});
-			expect(edge({ state: s, output: undefined })).toBe("grade");
+			expect(edge({ cwd: "/work", state: s, output: undefined })).toBe("grade");
 			expect(takeRouteNote(edge)).toBeUndefined();
 		});
 
@@ -546,7 +546,7 @@ describe("ship grade panel (tier-independent roster bypass)", () => {
 					},
 				],
 			});
-			expect(edge({ state: s, output: undefined })).toBe("grade");
+			expect(edge({ cwd: "/work", state: s, output: undefined })).toBe("grade");
 			expect(takeRouteNote(edge)).toBeUndefined();
 		});
 
@@ -560,7 +560,7 @@ describe("ship grade panel (tier-independent roster bypass)", () => {
 					},
 				],
 			});
-			expect(edge({ state: s, output: undefined })).toBe("stop");
+			expect(edge({ cwd: "/work", state: s, output: undefined })).toBe("stop");
 			expect(takeRouteNote(edge)).toBe("plan citation check failed (1 finding)");
 		});
 	});

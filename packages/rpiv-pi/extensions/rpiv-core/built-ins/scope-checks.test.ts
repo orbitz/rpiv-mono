@@ -328,21 +328,23 @@ describe("build implement-scope-check (lane-level scope floor)", () => {
 
 	it("excess pick attaches the pass-through note naming validate; the pass pick attaches none", () => {
 		const edge = edgeOf("build");
-		expect((edge as EdgeFn)({ state: routeState("excess"), output: undefined })).toBe("reconcile");
+		expect((edge as EdgeFn)({ cwd: tmpDir, state: routeState("excess"), output: undefined })).toBe("reconcile");
 		expect(takeRouteNote(edge)).toBe("pass-through: implement-scope-check defers to validate");
 		// A clean pass needs no explanation.
-		expect((edge as EdgeFn)({ state: routeState("pass"), output: undefined })).toBe("reconcile");
+		expect((edge as EdgeFn)({ cwd: tmpDir, state: routeState("pass"), output: undefined })).toBe("reconcile");
 		expect(takeRouteNote(edge)).toBeUndefined();
 		// The quarantine arm and the integrity stop are unchanged: no note on
 		// untracked-only (its verdict speaks via the quarantine manifest), and the
 		// integrity stop keeps its own note.
-		expect((edge as EdgeFn)({ state: routeState("untracked-only"), output: undefined })).toBe("scope-quarantine");
+		expect((edge as EdgeFn)({ cwd: tmpDir, state: routeState("untracked-only"), output: undefined })).toBe(
+			"scope-quarantine",
+		);
 		expect(takeRouteNote(edge)).toBeUndefined();
 	});
 
 	it("vet twin: the excess pick names code-review (the review loop adjudicates, not validate)", () => {
 		const edge = edgeOf("vet");
-		expect((edge as EdgeFn)({ state: routeState("excess"), output: undefined })).toBe("reconcile");
+		expect((edge as EdgeFn)({ cwd: tmpDir, state: routeState("excess"), output: undefined })).toBe("reconcile");
 		expect(takeRouteNote(edge)).toBe("pass-through: implement-scope-check defers to code-review");
 	});
 
