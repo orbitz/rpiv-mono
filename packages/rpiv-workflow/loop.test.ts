@@ -591,8 +591,8 @@ describe("loop driver — retry-once dispatch (retryHaltedUnits)", () => {
 		expect(rows.filter((r) => r.collected === true)).toHaveLength(0); // never soft-halted
 	});
 
-	// e2e row 2 — the extraction-fill pin (unitLabel reaches the collector on every attempt)
-	it("ctx.unitLabel reaches the collector on every attempt (the extraction-fill e2e)", async () => {
+	// e2e row 2 — the extraction-fill pin (unitLabel reaches the collector on every production)
+	it("ctx.unitLabel reaches the collector on every production (the extraction-fill e2e)", async () => {
 		const seen: Array<string | undefined> = [];
 		const recording: Outcome<unknown, "artifact-md", Record<string, unknown>> = {
 			name: "audits",
@@ -609,8 +609,9 @@ describe("loop driver — retry-once dispatch (retryHaltedUnits)", () => {
 		const host = createFakeConcurrentHost({ cwd: tmpDir, maxConcurrency: 1, childBranch: () => fatalBranch() });
 		const result = await runWorkflow(host.ctx, { workflow: retryWf(1, { outcome: recording }), input: "x" });
 		expect(result.success).toBe(true); // collect-all survives both halts
-		expect(host.spawns).toHaveLength(2); // both attempts ran
-		expect(seen).toEqual(["u0", "u0"]); // the fill fired on EACH attempt
+		expect(host.spawns).toHaveLength(2); // both dispatch attempts ran
+		// Two dispatch attempts × (initial production + one in-session repair).
+		expect(seen).toEqual(["u0", "u0", "u0", "u0"]);
 	});
 });
 

@@ -686,10 +686,14 @@ describe("loop-resume — fanout", () => {
 		const result = await resumeWorkflow(chain.ctx, { workflow: haltWf, header, ref: "@x" });
 
 		expect(result.success).toBe(false);
-		expect(chain.sentMessages).toHaveLength(1); // ONLY the pending unit re-dispatched, carrying both memos
+		// ONLY the pending unit re-dispatched, carrying both memos; its empty
+		// artifact list then bought exactly one same-session repair prompt.
+		expect(chain.sentMessages).toHaveLength(2);
 		expect(chain.sentMessages[0]).toMatch(/^\/skill:impl phase 3\n\nPrior failures/);
 		expect(chain.sentMessages[0]).toContain("unit 1 boom");
 		expect(chain.sentMessages[0]).toContain("unit 2 boom");
+		expect(chain.sentMessages[1]).toContain("The impl stage output was rejected");
+		expect(chain.sentMessages[1]).toContain("impl produced no artifact path");
 		const rows = readAllStages(tmpDir, header.runId);
 		expect(rows.filter((r) => r.parent === "impl" && r.collected === true)).toHaveLength(3);
 		const halts = rows.filter((r) => r.stage === "impl" && r.parent === undefined && r.status === "failed");

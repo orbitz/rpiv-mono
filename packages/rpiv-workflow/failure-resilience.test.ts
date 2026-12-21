@@ -273,16 +273,13 @@ describe("failure-resilience — FRD §6 incident replay", () => {
 		expect(body).toContain("per-command timeout");
 		expect(body).toMatch(/\.jsonl/); // the absolute session-file path
 
-		// ───────────────────────── Rung 4: validate does not blind-retry ─────────────────────────
-		// Validation-retry gate, mechanism-1: the validate stage failed schema,
-		// askAgentToFix ran (one captured retry prompt), but the worktree digest
-		// was UNCHANGED ⇒ the gate aborted instead of blind-retrying. The terminal
-		// failure carries ERR_VALIDATE_RETRY_UNCHANGED and the run ends at validate.
+		// ───────────────────────── Rung 4: validate compares the re-produced value ─────────────────────────
+		// The validate stage failed schema and received one repair prompt. Re-production returned the same
+		// kind, data, and artifact handle/role while the digest stayed fixed, so the post-produce gate
+		// aborted with ERR_VALIDATE_RETRY_UNCHANGED. Metadata timestamps do not participate in equality.
 		const validateFailure = rows.find((r) => r.stage === "validate" && r.status === "failed");
 		expect(validateFailure, "validate recorded a terminal failure").toBeDefined();
 		expect(String(validateFailure!.errMsg)).toContain(ERR_VALIDATE_RETRY_UNCHANGED("validate"));
-		// Exactly ONE validation-retry prompt was sent (the agent WAS asked to fix
-		// before the digest was compared) — no second produce/validate cycle.
 		const retryPrompts = chain.sentMessages.filter((m) => m.includes("doesn't satisfy the expected output schema"));
 		expect(retryPrompts).toHaveLength(1);
 

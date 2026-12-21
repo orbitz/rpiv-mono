@@ -183,8 +183,7 @@ async function prepareSingleStage(
 /**
  * The `StageSessionContext` both single-stage entries build — live and resume use
  * the SAME continuation pair (`onSuccess` → `advance`, `onFailure` →
- * partial-artifact recap), so a promoted/reattached stage chains onward
- * exactly like a live one.
+ * partial-artifact recap), so a promoted stage chains onward exactly like a live one.
  */
 export function buildSingleStageSession(
 	stage: ResolvedStage,
@@ -373,14 +372,14 @@ function continueForkFile(run: RunContext): string | null {
 
 /**
  * Session-backed resume of a failed/aborted single stage — adopt the
- * interrupted session's branch (promotion) or continue it from its leaf
- * (reattach), instead of re-running cold. Selected by `selectResumeEntry`
+ * interrupted session's branch and run promotion's single repair instead of
+ * re-running cold. Selected by `selectResumeEntry`
  * when the failed trailer carries a `session` (the structured dispatch).
  * Delegates the same classify-then-record policy as the live entry
  * (`dispatchStageOrRecordFailure`) to `withStageEntryGuard` (failure.ts); the
  * fallback ladder itself lives in `resumeWithSessionLadder` below — the
- * resume `inner` still wraps it, so a reattached `postStage`
- * `WorkflowAbortError` or machinery throw is classified (abort vs terminal
+ * resume `inner` still wraps it, so a resume-time `WorkflowAbortError` or
+ * machinery throw is classified (abort vs terminal
  * entry-throw) by the same authority as the live path.
  */
 export async function resumeStageWithSession(
@@ -405,7 +404,7 @@ export async function resumeStageWithSession(
  *      in the same catch as the live entry);
  *   4. `reattachChildSession` spawns a child BOUND to the persisted file (the
  *      host opens it, does NOT replay the prompt) and `reattachStageSession`
- *      (sessions/reattach.ts) runs promotion → reattach inside it, with the
+ *      (sessions/reattach.ts) runs promotion and its single repair, with the
  *      SAME `StageSessionContext` the live path builds — `branchOffset` taken from
  *      the PERSISTED row (continue-policy stages), `undefined` for fresh.
  *
@@ -448,9 +447,9 @@ async function resumeWithSessionLadder(
 	await announceSingleStageStart(hostCtx, run, stage);
 
 	// Detached reattach: spawn a child BOUND to the persisted session file (the
-	// host opens it and does NOT replay the prompt); reattachStageSession promotes
-	// from the loaded branch or nudges via resendIntoChild. Replaces the deleted
-	// live-session swap (`hostCtx.switchSession`).
+	// host opens it and does NOT replay the prompt); reattachStageSession runs
+	// promotion and its single repair. Replaces the deleted live-session swap
+	// (`hostCtx.switchSession`).
 	await reattachChildSession(hostCtx, s, file, (child) => reattachStageSession(hostCtx, child, s));
 	return "dispatched";
 }

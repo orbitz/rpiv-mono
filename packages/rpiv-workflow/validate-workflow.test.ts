@@ -284,14 +284,63 @@ describe("validateWorkflow — semantic stage constraints", () => {
 		edges: { a: "stop" },
 	});
 
-	it("errors on maxRetries below the floor", () => {
-		const issues = validateWorkflow(baseWithStage({ maxRetries: 0 }));
+	const baseScriptWithStage = (overrides: Partial<StageDef>): Workflow => ({
+		name: "semantic-script",
+		start: "a",
+		stages: {
+			a: {
+				kind: "produces",
+				sessionPolicy: "fresh",
+				run: () => ({ kind: "noop", artifacts: [], data: {} }),
+				...overrides,
+			} as StageDef,
+		},
+		edges: { a: "stop" },
+	});
+
+	it("errors on script maxRetries below the floor", () => {
+		const issues = validateWorkflow(baseScriptWithStage({ maxRetries: 0 }));
 		expect(issues.some((i) => i.code === "max-retries-out-of-range" && i.params.value === 0)).toBe(true);
 	});
 
-	it("errors on maxRetries above the ceiling", () => {
-		const issues = validateWorkflow(baseWithStage({ maxRetries: 100 }));
+	it("errors on script maxRetries above the ceiling", () => {
+		const issues = validateWorkflow(baseScriptWithStage({ maxRetries: 100 }));
 		expect(issues.some((i) => i.code === "max-retries-out-of-range" && i.params.value === 100)).toBe(true);
+	});
+
+	it("warns and ignores session maxRetries different from one", () => {
+		const issues = validateWorkflow(baseWithStage({ maxRetries: 2 }));
+		expect(
+			issues.some((i) => i.code === "max-retries-ignored" && i.severity === "warning" && i.params.value === 2),
+		).toBe(true);
+		expect(issues.some((i) => i.code === "max-retries-out-of-range")).toBe(false);
+	});
+
+	it("warns instead of erroring for an out-of-range session value", () => {
+		const issues = validateWorkflow(baseWithStage({ maxRetries: 0 }));
+		expect(issues.some((i) => i.code === "max-retries-ignored" && i.params.value === 0)).toBe(true);
+		expect(issues.some((i) => i.code === "max-retries-out-of-range")).toBe(false);
+	});
+
+	it("warns for a session value above the script ceiling", () => {
+		const issues = validateWorkflow(baseWithStage({ maxRetries: 100 }));
+		expect(issues.some((i) => i.code === "max-retries-ignored" && i.params.value === 100)).toBe(true);
+		expect(issues.some((i) => i.code === "max-retries-out-of-range")).toBe(false);
+	});
+
+	it("does not warn when session maxRetries is one or absent", () => {
+		expect(warnings(baseWithStage({ maxRetries: 1 })).filter((i) => i.code === "max-retries-ignored")).toEqual([]);
+		expect(warnings(baseWithStage({})).filter((i) => i.code === "max-retries-ignored")).toEqual([]);
+	});
+
+	it("warns on a prompt stage with maxRetries different from one", () => {
+		const w: Workflow = {
+			name: "prompt-retry",
+			start: "a",
+			stages: { a: { kind: "side-effect", sessionPolicy: "fresh", prompt: "do it", maxRetries: 2 } as StageDef },
+			edges: { a: "stop" },
+		};
+		expect(warnings(w).some((i) => i.code === "max-retries-ignored" && i.params.value === 2)).toBe(true);
 	});
 
 	it("errors on validateTimeoutMs out of range", () => {

@@ -678,8 +678,12 @@ describe("runWorkflow", () => {
 		expect(result.error).toMatch(/without producing|no artifact/i);
 		// Stage 2 must NOT have been spawned — second scripted step still queued.
 		expect(chain.remaining()).toBe(1);
-		// Only the first prompt went out (no silent re-send of original input).
-		expect(chain.sentMessages).toEqual(["/skill:research describe the thing"]);
+		// The first prompt went out, then the empty-artifact reject bought exactly
+		// one same-session repair prompt (no silent re-send of the original input).
+		expect(chain.sentMessages).toHaveLength(2);
+		expect(chain.sentMessages[0]).toBe("/skill:research describe the thing");
+		expect(chain.sentMessages[1]).toContain("The research stage output was rejected");
+		expect(chain.sentMessages[1]).toContain("finished without producing a .rpiv/artifacts/");
 
 		const { stages } = readState(tmpDir);
 		expect(stages).toHaveLength(1);

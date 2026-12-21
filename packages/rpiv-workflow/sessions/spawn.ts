@@ -7,7 +7,7 @@
  * Three open modes, all routed through `ctx.spawnChild`:
  *   - FRESH (`spawnChildAndRun`)   — a brand-new child; the host sends the prompt.
  *   - REATTACH (`reattachChildSession`) — open a persisted file IN PLACE
- *     (session-backed resume); the host skips the prompt, the body promotes/nudges.
+ *     (session-backed resume); the host skips the prompt, the body promotes and owns one repair.
  *   - FORK (`forkChildSession`)    — copy a PREDECESSOR's persisted session into a
  *     NEW file carrying its full transcript (`sessionPolicy: "continue"`); the host
  *     skips the prompt, the body re-derives the inherited-prefix offset and sends
@@ -95,7 +95,7 @@ export function spawnChildAndRun(
  * session at `sessionFile` (the host opens it, no fresh creation, no initial `prompt`),
  * then run `body` on the in-session child ctx whose `getBranch` reflects the
  * prior transcript. `body` is `reattachStageSession` (sessions/reattach.ts),
- * which promotes from the loaded branch or nudges via `resendIntoChild`.
+ * which runs promotion and its single repair.
  *
  * `sessionFile` is supplied by the resume entry (a `locateSessionFile` hit), so
  * the host always has a real file; a missing/in-memory case is gated upstream.
@@ -138,8 +138,7 @@ export function forkChildSession(
 
 /**
  * Re-prompt an already-open child and wait for it to settle — the
- * validation-retry path (`askAgentToFix`) and the resume reattach nudge.
- * The child ctx always exposes `sendUserMessage`, so no guard.
+ * validation-retry path (`askAgentToFix`). The child ctx always exposes `sendUserMessage`, so no guard.
  *
  * IDLE-BEFORE-REPROMPT INVARIANT: uses `sendUserMessage` (which QUEUES, safe
  * mid-stream), NOT `prompt()` — the SDK THROWS "Agent is already processing" if

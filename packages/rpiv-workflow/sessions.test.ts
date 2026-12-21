@@ -23,7 +23,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StageDef, StageSchema, Workflow } from "./api.ts";
 import { currentPrimaryArtifact } from "./chain-state.ts";
 import { LifecycleDispatcher } from "./events.ts";
-import { type Artifact, fs as fsHandle } from "./handle.ts";
+import { fs as fsHandle } from "./handle.ts";
 import { WorkflowAbortError } from "./internal-utils.ts";
 import {
 	ERR_VALIDATE_RETRY_UNCHANGED,
@@ -34,13 +34,7 @@ import {
 import { finalizeOutput, type Output, outputMeta } from "./output.ts";
 import type { CollectContext, Outcome } from "./output-spec.ts";
 import { reconstructState } from "./runner/resume.ts";
-import {
-	handleRetry,
-	produceAttempt,
-	type RetryDeps,
-	validateOutput,
-	worktreeUnchangedSince,
-} from "./sessions/extraction.ts";
+import { handleRetry, type OutputRejection, validateOutput, worktreeUnchangedSince } from "./sessions/extraction.ts";
 import { executeStageSession } from "./sessions/index.ts";
 import { appendHeader, appendStage, STATE_SCHEMA_VERSION, type WorkflowHeader } from "./state/index.ts";
 import { DEFAULT_TRIGGER } from "./triggers.ts";
@@ -257,7 +251,7 @@ describe("sessions — validation retry loop", () => {
 		expect(state.termination.error).toContain("foo:");
 	});
 
-	it("clamps maxRetries above the ceiling (MAX_VALIDATION_RETRIES)", async () => {
+	it("ignores session maxRetries above the ceiling", async () => {
 		const chain = createMockSessionChain({
 			cwd: tmpDir,
 			steps: [{ branch: [mockAssistantMessage("done")] }],
@@ -271,18 +265,15 @@ describe("sessions — validation retry loop", () => {
 				state: freshRunState(),
 				stage: stage({
 					outputSchema: FOO_EQ_2_SCHEMA,
-					// Far above ceiling — must clamp to MAX_VALIDATION_RETRIES.
 					maxRetries: MAX_VALIDATION_RETRIES + 50,
 					outcome,
 				}),
 			}),
 		);
 
-		// Initial collect + MAX retries → MAX+1 calls total.
-		expect(outcome.collectSpy).toHaveBeenCalledTimes(MAX_VALIDATION_RETRIES + 1);
-		// One fix-request prompt per retry attempt.
+		expect(outcome.collectSpy).toHaveBeenCalledTimes(2);
 		const retries = chain.sentMessages.filter((m) => m.includes("doesn't satisfy the expected output schema"));
-		expect(retries).toHaveLength(MAX_VALIDATION_RETRIES);
+		expect(retries).toHaveLength(1);
 	});
 
 	it("onInvalid='halt' skips retries — outcome called once, exhausted immediately", async () => {
@@ -322,6 +313,7 @@ describe("sessions — validation retry loop", () => {
 		});
 		const state = freshRunState();
 		const onFailure = vi.fn();
+		const outcome = scriptedOutcome([okPayload({ foo: 1 })]);
 		// In the detached model the HOST sends the initial prompt inside spawnChild;
 		// the ONLY sendUserMessage inside withSession is the validation-retry
 		// roundtrip (resendIntoChild). Override it to hang forever so withTimeout
@@ -349,13 +341,14 @@ describe("sessions — validation retry loop", () => {
 					outputSchema: FOO_EQ_2_SCHEMA,
 					maxRetries: 1,
 					validateTimeoutMs: 1_000,
-					outcome: scriptedOutcome([okPayload({ foo: 1 })]),
+					outcome,
 				}),
 				onFailure,
 			}),
 		);
 
 		expect(onFailure).toHaveBeenCalledTimes(1);
+		expect(outcome.collectSpy).toHaveBeenCalledTimes(1);
 		expect(state.termination.error).toMatch(/validation retry attempt 1 exceeded 1000ms/);
 		// Halt path: MSG_STAGE_FAILED (extraction-error variant), not MSG_VALIDATION_EXHAUSTED.
 		expect(chain.notifications.some((n) => n.msg === MSG_STAGE_FAILED("test"))).toBe(true);
@@ -385,6 +378,342 @@ describe("sessions — validation retry loop", () => {
 
 		expect(onFailure).toHaveBeenCalledTimes(1);
 		expect(state.termination.error).toContain("outcome blew up mid-retry");
+	});
+
+	it("repairs an initial collector fatal once", async () => {
+		const chain = createMockSessionChain({ cwd: tmpDir, steps: [{ branch: [mockAssistantMessage("done")] }] });
+		const outcome = scriptedOutcome([fatalPayload("missing artifact"), okPayload({ foo: 2 })]);
+		const onSuccess = vi.fn(async () => {});
+
+		await executeStageSession(
+			chain.ctx as WorkflowHostContext,
+			stageSession({
+				cwd: tmpDir,
+				state: freshRunState(),
+				stage: stage({ outputSchema: FOO_EQ_2_SCHEMA, outcome }),
+				onSuccess,
+			}),
+		);
+
+		expect(onSuccess).toHaveBeenCalledTimes(1);
+		expect(outcome.collectSpy).toHaveBeenCalledTimes(2);
+		expect(chain.sentMessages.filter((m) => m.includes("stage output was rejected"))).toHaveLength(1);
+	});
+
+	it("repairs an initial parser fatal once", async () => {
+		const chain = createMockSessionChain({ cwd: tmpDir, steps: [{ branch: [mockAssistantMessage("done")] }] });
+		let attempts = 0;
+		const outcome: Outcome = {
+			collector: {
+				collect: () => ({ kind: "ok", artifacts: [{ handle: fsHandle("verdict.md"), role: "primary" }] }),
+			},
+			parser: {
+				parse: () => {
+					attempts++;
+					return attempts === 1
+						? { kind: "fatal", message: "bad verdict" }
+						: { kind: "ok", payload: { kind: "test", data: { foo: 2 } } };
+				},
+			},
+		};
+		const onSuccess = vi.fn(async () => {});
+
+		await executeStageSession(
+			chain.ctx as WorkflowHostContext,
+			stageSession({
+				cwd: tmpDir,
+				state: freshRunState(),
+				stage: stage({ outputSchema: FOO_EQ_2_SCHEMA, outcome }),
+				onSuccess,
+			}),
+		);
+
+		expect(onSuccess).toHaveBeenCalledTimes(1);
+		expect(attempts).toBe(2);
+		expect(chain.sentMessages.filter((m) => m.includes("stage output was rejected"))).toHaveLength(1);
+	});
+
+	it("repairs an empty produces artifact list once", async () => {
+		const chain = createMockSessionChain({ cwd: tmpDir, steps: [{ branch: [mockAssistantMessage("done")] }] });
+		let attempts = 0;
+		const outcome: Outcome = {
+			collector: {
+				collect: () => {
+					attempts++;
+					return {
+						kind: "ok",
+						artifacts: attempts === 1 ? [] : [{ handle: fsHandle("plan.md"), role: "primary" }],
+					};
+				},
+			},
+		};
+		const onSuccess = vi.fn(async () => {});
+
+		await executeStageSession(
+			chain.ctx as WorkflowHostContext,
+			stageSession({
+				cwd: tmpDir,
+				state: freshRunState(),
+				stage: stage({ kind: "produces", outcome }),
+				onSuccess,
+			}),
+		);
+
+		expect(onSuccess).toHaveBeenCalledTimes(1);
+		expect(attempts).toBe(2);
+		expect(chain.sentMessages.filter((m) => m.includes("stage output was rejected"))).toHaveLength(1);
+	});
+
+	it("shares the one repair budget across schema and collector rejects", async () => {
+		const chain = createMockSessionChain({ cwd: tmpDir, steps: [{ branch: [mockAssistantMessage("done")] }] });
+		const outcome = scriptedOutcome([okPayload({ foo: 1 }), fatalPayload("still missing")]);
+		const onFailure = vi.fn();
+
+		await executeStageSession(
+			chain.ctx as WorkflowHostContext,
+			stageSession({
+				cwd: tmpDir,
+				state: freshRunState(),
+				stage: stage({ outputSchema: FOO_EQ_2_SCHEMA, outcome }),
+				onFailure,
+			}),
+		);
+
+		expect(onFailure).toHaveBeenCalledTimes(1);
+		expect(outcome.collectSpy).toHaveBeenCalledTimes(2);
+		expect(chain.sentMessages.filter((m) => m.includes("doesn't satisfy the expected output schema"))).toHaveLength(
+			1,
+		);
+		expect(chain.sentMessages.filter((m) => m.includes("stage output was rejected"))).toHaveLength(0);
+	});
+
+	it("halts a second collector reject after one repair prompt", async () => {
+		const chain = createMockSessionChain({ cwd: tmpDir, steps: [{ branch: [mockAssistantMessage("done")] }] });
+		const outcome = scriptedOutcome([fatalPayload("still missing")]);
+		const onFailure = vi.fn();
+
+		await executeStageSession(
+			chain.ctx as WorkflowHostContext,
+			stageSession({
+				cwd: tmpDir,
+				state: freshRunState(),
+				stage: stage({ outcome }),
+				onFailure,
+			}),
+		);
+
+		expect(onFailure).toHaveBeenCalledTimes(1);
+		expect(outcome.collectSpy).toHaveBeenCalledTimes(2);
+		expect(chain.sentMessages.filter((m) => m.includes("stage output was rejected"))).toHaveLength(1);
+	});
+
+	it("onInvalid halt suppresses repair for an output reject", async () => {
+		const chain = createMockSessionChain({ cwd: tmpDir, steps: [{ branch: [mockAssistantMessage("done")] }] });
+		const outcome = scriptedOutcome([fatalPayload("missing")]);
+		const onFailure = vi.fn();
+
+		await executeStageSession(
+			chain.ctx as WorkflowHostContext,
+			stageSession({
+				cwd: tmpDir,
+				state: freshRunState(),
+				stage: stage({ onInvalid: "halt", outcome }),
+				onFailure,
+			}),
+		);
+
+		expect(onFailure).toHaveBeenCalledTimes(1);
+		expect(outcome.collectSpy).toHaveBeenCalledTimes(1);
+		expect(chain.sentMessages.filter((m) => m.includes("stage output was rejected"))).toHaveLength(0);
+	});
+
+	it("uses the stage name when a prompt stage has no skill label", async () => {
+		const chain = createMockSessionChain({ cwd: tmpDir, steps: [{ branch: [mockAssistantMessage("done")] }] });
+		const outcome = scriptedOutcome([fatalPayload("missing"), okPayload({ foo: 2 })]);
+		const onSuccess = vi.fn(async () => {});
+
+		await executeStageSession(
+			chain.ctx as WorkflowHostContext,
+			stageSession({
+				cwd: tmpDir,
+				state: freshRunState(),
+				stageName: "raw-prompt",
+				skill: undefined,
+				stage: stage({ outputSchema: FOO_EQ_2_SCHEMA, outcome }),
+				onSuccess,
+			}),
+		);
+
+		expect(onSuccess).toHaveBeenCalledTimes(1);
+		expect(chain.sentMessages.some((m) => m.includes("The raw-prompt stage output was rejected"))).toBe(true);
+	});
+
+	it("validates changed chat output when the worktree digest is unchanged", async () => {
+		const chain = createMockSessionChain({ cwd: tmpDir, steps: [{ branch: [mockAssistantMessage("done")] }] });
+		const outcome = scriptedOutcome([okPayload({ foo: 1 }), okPayload({ foo: 2 })]);
+		const onSuccess = vi.fn(async () => {});
+
+		await executeStageSession(
+			chain.ctx as WorkflowHostContext,
+			stageSession({
+				cwd: tmpDir,
+				state: freshRunState(),
+				worktreeDigest: () => "frozen",
+				stage: stage({ outputSchema: FOO_EQ_2_SCHEMA, outcome }),
+				onSuccess,
+			}),
+		);
+
+		expect(onSuccess).toHaveBeenCalledTimes(1);
+		expect(outcome.collectSpy).toHaveBeenCalledTimes(2);
+	});
+
+	it("aborts a true no-op after re-production when the full output is equivalent", async () => {
+		const chain = createMockSessionChain({ cwd: tmpDir, steps: [{ branch: [mockAssistantMessage("done")] }] });
+		const collect = vi.fn(() => ({
+			kind: "ok" as const,
+			artifacts: [{ handle: fsHandle("fixed.md"), role: "primary" }],
+		}));
+		const outcome: Outcome = {
+			collector: { collect },
+			parser: { parse: () => ({ kind: "ok", payload: { kind: "test", data: { foo: 1 } } }) },
+		};
+		const state = freshRunState();
+		const onFailure = vi.fn();
+
+		await executeStageSession(
+			chain.ctx as WorkflowHostContext,
+			stageSession({
+				cwd: tmpDir,
+				state,
+				worktreeDigest: () => "frozen",
+				stage: stage({ outputSchema: FOO_EQ_2_SCHEMA, outcome }),
+				onFailure,
+			}),
+		);
+
+		expect(onFailure).toHaveBeenCalledTimes(1);
+		expect(state.termination.error).toContain(ERR_VALIDATE_RETRY_UNCHANGED("test"));
+		expect(collect).toHaveBeenCalledTimes(2);
+		expect(chain.sentMessages.filter((m) => m.includes("doesn't satisfy the expected output schema"))).toHaveLength(
+			1,
+		);
+	});
+
+	it("validates a changed artifact handle when data is identical", async () => {
+		const chain = createMockSessionChain({ cwd: tmpDir, steps: [{ branch: [mockAssistantMessage("done")] }] });
+		let attempts = 0;
+		const outcome: Outcome = {
+			collector: {
+				collect: () => {
+					attempts++;
+					return {
+						kind: "ok",
+						artifacts: [{ handle: fsHandle(attempts === 1 ? "stale.md" : "fresh.md"), role: "primary" }],
+					};
+				},
+			},
+			parser: { parse: () => ({ kind: "ok", payload: { kind: "test", data: { foo: 1 } } }) },
+		};
+		const state = freshRunState();
+		const onFailure = vi.fn();
+
+		await executeStageSession(
+			chain.ctx as WorkflowHostContext,
+			stageSession({
+				cwd: tmpDir,
+				state,
+				worktreeDigest: () => "frozen",
+				stage: stage({ outputSchema: FOO_EQ_2_SCHEMA, outcome }),
+				onFailure,
+			}),
+		);
+
+		expect(onFailure).toHaveBeenCalledTimes(1);
+		expect(state.termination.error).not.toContain(ERR_VALIDATE_RETRY_UNCHANGED("test"));
+		expect(state.termination.error).toContain("foo");
+		expect(attempts).toBe(2);
+	});
+
+	it("validates a changed artifact role when handle and data are identical", async () => {
+		const chain = createMockSessionChain({ cwd: tmpDir, steps: [{ branch: [mockAssistantMessage("done")] }] });
+		let attempts = 0;
+		const outcome: Outcome = {
+			collector: {
+				collect: () => {
+					attempts++;
+					return {
+						kind: "ok",
+						artifacts: [{ handle: fsHandle("fixed.md"), role: attempts === 1 ? "primary" : "patch" }],
+					};
+				},
+			},
+			parser: { parse: () => ({ kind: "ok", payload: { kind: "test", data: { foo: 1 } } }) },
+		};
+		const state = freshRunState();
+		const onFailure = vi.fn();
+
+		await executeStageSession(
+			chain.ctx as WorkflowHostContext,
+			stageSession({
+				cwd: tmpDir,
+				state,
+				worktreeDigest: () => "frozen",
+				stage: stage({ outputSchema: FOO_EQ_2_SCHEMA, outcome }),
+				onFailure,
+			}),
+		);
+
+		expect(onFailure).toHaveBeenCalledTimes(1);
+		expect(state.termination.error).not.toContain(ERR_VALIDATE_RETRY_UNCHANGED("test"));
+		expect(state.termination.error).toContain("foo");
+		expect(attempts).toBe(2);
+	});
+
+	it("repairs an outputless reject without consulting the digest", async () => {
+		const chain = createMockSessionChain({ cwd: tmpDir, steps: [{ branch: [mockAssistantMessage("done")] }] });
+		const outcome = scriptedOutcome([fatalPayload("missing"), okPayload({ foo: 2 })]);
+		const onSuccess = vi.fn(async () => {});
+		const worktreeDigest = vi.fn(() => "frozen");
+
+		await executeStageSession(
+			chain.ctx as WorkflowHostContext,
+			stageSession({
+				cwd: tmpDir,
+				state: freshRunState(),
+				worktreeDigest,
+				stage: stage({ outputSchema: FOO_EQ_2_SCHEMA, outcome }),
+				onSuccess,
+			}),
+		);
+
+		expect(onSuccess).toHaveBeenCalledTimes(1);
+		expect(outcome.collectSpy).toHaveBeenCalledTimes(2);
+		expect(worktreeDigest).not.toHaveBeenCalled();
+	});
+
+	it("halts an outputless no-op with the original reject message and no digest read", async () => {
+		const chain = createMockSessionChain({ cwd: tmpDir, steps: [{ branch: [mockAssistantMessage("done")] }] });
+		const outcome = scriptedOutcome([fatalPayload("still missing")]);
+		const state = freshRunState();
+		const onFailure = vi.fn();
+		const worktreeDigest = vi.fn(() => "frozen");
+
+		await executeStageSession(
+			chain.ctx as WorkflowHostContext,
+			stageSession({
+				cwd: tmpDir,
+				state,
+				worktreeDigest,
+				stage: stage({ outcome }),
+				onFailure,
+			}),
+		);
+
+		expect(onFailure).toHaveBeenCalledTimes(1);
+		expect(state.termination.error).toBe("still missing");
+		expect(outcome.collectSpy).toHaveBeenCalledTimes(2);
+		expect(worktreeDigest).not.toHaveBeenCalled();
 	});
 
 	it("retry/end lifecycle refs and the row share ONE allocator-based stage number", async () => {
@@ -461,6 +790,11 @@ describe("sessions — validation retry loop", () => {
 		expect(state.termination.error).toContain("outcome collector threw");
 		expect(state.termination.error).toContain("custom collector bug");
 		expect(chain.notifications.some((n) => n.msg === MSG_STAGE_FAILED("test"))).toBe(true);
+		expect(
+			chain.sentMessages.filter(
+				(m) => m.includes("stage output was rejected") || m.includes("doesn't satisfy the expected output schema"),
+			),
+		).toHaveLength(0);
 	});
 
 	it("a THROWING parser halts with attributed wording", async () => {
@@ -493,6 +827,11 @@ describe("sessions — validation retry loop", () => {
 		expect(onFailure).toHaveBeenCalledTimes(1);
 		expect(state.termination.error).toContain("outcome parser threw");
 		expect(state.termination.error).toContain("custom parser bug");
+		expect(
+			chain.sentMessages.filter(
+				(m) => m.includes("stage output was rejected") || m.includes("doesn't satisfy the expected output schema"),
+			),
+		).toHaveLength(0);
 	});
 
 	// Removed: "outcome returning undefined payload on retry" — the new
@@ -616,6 +955,11 @@ describe("sessions — validation retry loop", () => {
 		const failedRows = rows.filter((r) => r.status === "failed");
 		expect(failedRows).toHaveLength(1);
 		expect(failedRows[0]?.skill).toBe("test");
+		expect(
+			chain.sentMessages.filter(
+				(m) => m.includes("stage output was rejected") || m.includes("doesn't satisfy the expected output schema"),
+			),
+		).toHaveLength(0);
 	});
 
 	// An async schema whose Promise never settles would otherwise hang the
@@ -660,16 +1004,16 @@ describe("sessions — validation retry loop", () => {
 		expect(onFailure).toHaveBeenCalledTimes(1);
 		expect(chain.notifications.some((n) => n.msg === MSG_STAGE_FAILED("test"))).toBe(true);
 		expect(state.termination.error).toMatch(/outputSchema validation exceeded 1000ms/);
+		expect(
+			chain.sentMessages.filter(
+				(m) => m.includes("stage output was rejected") || m.includes("doesn't satisfy the expected output schema"),
+			),
+		).toHaveLength(0);
 	}, 5_000);
 });
-
 // ---------------------------------------------------------------------------
-// Direct unit tests for the extracted retry-loop members
-// (produceAttempt / validateOutput / handleRetry / worktreeUnchangedSince).
-// The behavior-preservation guard above drives the same hooks end-to-end via
-// executeStageSession; these pin each extracted member's contract at the seam.
+// Direct unit tests for the extracted retry-loop members.
 // ---------------------------------------------------------------------------
-
 describe("sessions — extracted retry hooks (direct)", () => {
 	let tmpDir: string;
 
@@ -680,7 +1024,6 @@ describe("sessions — extracted retry hooks (direct)", () => {
 		rmSync(tmpDir, { recursive: true, force: true });
 	});
 
-	/** Minimal Output envelope for a direct-hook call (shape only — no audit write). */
 	const mkOutput = (data: unknown): Output =>
 		finalizeOutput(
 			{ kind: "test", artifacts: [], data },
@@ -693,28 +1036,10 @@ describe("sessions — extracted retry hooks (direct)", () => {
 			}),
 		);
 
-	/** `RetryDeps.finalize` mirror: respects the collector/parser `parts` (kind +
-	 *  data) the way `wrapOutput` does on the live path, so a re-produced value
-	 *  flows into the Output envelope byte-identically. */
-	const testFinalize = (parts: { kind: string; artifacts: readonly Artifact[]; data: unknown }): Output =>
-		finalizeOutput(
-			parts,
-			outputMeta({
-				stage: "test",
-				skill: "test",
-				stageNumber: 1,
-				ts: "2026-01-01T00:00:00.000Z",
-				runId: "run-test",
-			}),
-		);
-
-	/** The predicate reads only `cwd` + `worktreeDigest`; a partial cast is the
-	 *  minimal honest fixture (the other StageSessionContext fields are unused). */
 	const digestSession = (worktreeDigest: () => string | undefined): StageSessionContext =>
 		({ cwd: tmpDir, worktreeDigest }) as unknown as StageSessionContext;
 
-	it("worktreeUnchangedSince: undefined baseline → false (degrade, never skip)", () => {
-		// resolveDigest is NEVER called when the baseline is undefined — short-circuits.
+	it("worktreeUnchangedSince: undefined baseline → false", () => {
 		expect(
 			worktreeUnchangedSince(
 				undefined,
@@ -741,8 +1066,7 @@ describe("sessions — extracted retry hooks (direct)", () => {
 		).toBe(false);
 	});
 
-	it("worktreeUnchangedSince: undefined current (non-repo) with a defined baseline → false (proceed)", () => {
-		// A defined baseline but a missing current signal degrades to proceed.
+	it("worktreeUnchangedSince: undefined current → false", () => {
 		expect(
 			worktreeUnchangedSince(
 				"some-baseline",
@@ -751,12 +1075,12 @@ describe("sessions — extracted retry hooks (direct)", () => {
 		).toBe(false);
 	});
 
-	it("validateOutput: schema-valid output → { ok, result.valid:true }", async () => {
+	it("validateOutput: schema-valid output → valid result", async () => {
 		const result = await validateOutput(FOO_EQ_2_SCHEMA, "test", 5_000, mkOutput({ foo: 2 }));
 		expect(result).toEqual({ kind: "ok", result: { valid: true, failures: [] } });
 	});
 
-	it("validateOutput: schema-invalid output → { ok, result.valid:false } (the loop drives the retry)", async () => {
+	it("validateOutput: schema-invalid output → invalid result", async () => {
 		const result = await validateOutput(FOO_EQ_2_SCHEMA, "test", 5_000, mkOutput({ foo: 1 }));
 		expect(result.kind).toBe("ok");
 		if (result.kind !== "ok") return;
@@ -764,7 +1088,7 @@ describe("sessions — extracted retry hooks (direct)", () => {
 		expect(result.result.failures.length).toBeGreaterThan(0);
 	});
 
-	it("validateOutput: a rejecting schema maps onto the { aborted } arm (fatal, not retried)", async () => {
+	it("validateOutput: a rejecting schema maps onto the aborted arm", async () => {
 		const rejecting: StageSchema<unknown, unknown> = {
 			"~standard": { version: 1, vendor: "test-reject", validate: () => Promise.reject(new Error("boom")) },
 		};
@@ -774,113 +1098,6 @@ describe("sessions — extracted retry hooks (direct)", () => {
 		expect(result.abort).toEqual({ kind: "fatal", message: expect.stringContaining("boom") });
 	});
 
-	it("produceAttempt: attempt 0 returns the initial Output without re-collection", async () => {
-		const outcome = scriptedOutcome([okPayload({ foo: 1 })]);
-		const deps: RetryDeps = {
-			outcome,
-			collectCtx: {
-				cwd: tmpDir,
-				runId: "run-test",
-				stageIndex: 0,
-				state: freshRunState(),
-				branch: [],
-				branchOffset: undefined,
-				snapshot: undefined,
-				skill: "test",
-			},
-			finalize: testFinalize,
-		};
-		const initial = mkOutput({ foo: 2 });
-
-		// The fast path (`attempt === 0`) returns `initial` WITHOUT touching ctx, so a
-		// bare stub is honest — produceAttempt never reads it on this branch.
-		const result = await produceAttempt(
-			{} as unknown as WorkflowSessionContext,
-			stageSession({ cwd: tmpDir, state: freshRunState() }),
-			deps,
-			initial,
-			0,
-		);
-
-		expect(result).toEqual({ kind: "ok", value: initial });
-		// Fast-path: the collector is NEVER re-run for attempt 0.
-		expect(outcome.collectSpy).not.toHaveBeenCalled();
-	});
-
-	it("produceAttempt: attempt > 0 re-reads the branch, re-runs the outcome, and returns the re-produced value", async () => {
-		// A direct `produceAttempt(attempt=1)` call drives exactly ONE collect (the
-		// initial produce ran outside this hook), so a single-result scripted
-		// outcome is the honest fixture — its first collect returns this payload.
-		const outcome = scriptedOutcome([okPayload({ foo: 2 })]);
-		const deps: RetryDeps = {
-			outcome,
-			collectCtx: {
-				cwd: tmpDir,
-				runId: "run-test",
-				stageIndex: 0,
-				state: freshRunState(),
-				branch: [],
-				branchOffset: undefined,
-				snapshot: undefined,
-				skill: "test",
-			},
-			finalize: testFinalize,
-		};
-		// `attempt > 0` re-reads the branch via `readBranch(ctx)` — the only ctx surface it
-		// touches — so a ctx carrying a scripted sessionManager is the minimal honest fixture.
-		const ctx = {
-			sessionManager: { getBranch: () => [mockAssistantMessage("done")] },
-		} as unknown as WorkflowSessionContext;
-
-		const result = await produceAttempt(
-			ctx,
-			stageSession({ cwd: tmpDir, state: freshRunState() }),
-			deps,
-			mkOutput({ foo: 1 }),
-			1,
-		);
-
-		expect(result.kind).toBe("ok");
-		if (result.kind !== "ok") return;
-		// The retry re-ran the collector once (the direct hook's single produce).
-		expect(outcome.collectSpy).toHaveBeenCalledTimes(1);
-		expect((result.value.data as { foo: number }).foo).toBe(2);
-	});
-
-	it("produceAttempt: attempt > 0 maps a fatal collector result onto the { aborted } arm", async () => {
-		// One collect (the retry produce) returns the fatal payload directly.
-		const outcome = scriptedOutcome([fatalPayload("collector died on retry")]);
-		const deps: RetryDeps = {
-			outcome,
-			collectCtx: {
-				cwd: tmpDir,
-				runId: "run-test",
-				stageIndex: 0,
-				state: freshRunState(),
-				branch: [],
-				branchOffset: undefined,
-				snapshot: undefined,
-				skill: "test",
-			},
-			finalize: testFinalize,
-		};
-		const ctx = {
-			sessionManager: { getBranch: () => [mockAssistantMessage("done")] },
-		} as unknown as WorkflowSessionContext;
-
-		const result = await produceAttempt(
-			ctx,
-			stageSession({ cwd: tmpDir, state: freshRunState() }),
-			deps,
-			mkOutput({ foo: 1 }),
-			1,
-		);
-
-		expect(result).toEqual({ kind: "aborted", abort: { kind: "fatal", message: "collector died on retry" } });
-	});
-
-	/** Minimal child-ctx surface handleRetry touches: `ui.notify` (lifecycle.fire's
-	 *  DispatchHost), `sendUserMessage` + `waitForIdle` (resendIntoChild via askAgentToFix). */
 	const childCtx = (sent: string[]): WorkflowSessionContext =>
 		({
 			ui: { notify: vi.fn() },
@@ -888,43 +1105,36 @@ describe("sessions — extracted retry hooks (direct)", () => {
 			waitForIdle: vi.fn(async () => {}),
 		}) as unknown as WorkflowSessionContext;
 
-	it("handleRetry: fires onStageRetry, re-prompts the agent, and proceeds when the worktree changed", async () => {
+	const schemaRejection = (): OutputRejection => ({ kind: "schema", output: mkOutput({ foo: 1 }), failures: [] });
+
+	it("handleRetry: re-prompts and returns the baseline", async () => {
 		const sent: string[] = [];
 		const onStageRetry = vi.fn();
-		// handleRetry reads the digest TWICE: once for the baseline (before the fix),
-		// once inside worktreeUnchangedSince (after). A mutable holder models the
-		// agent's fix landing between the two reads — baseline "before-fix" then
-		// current "after-fix" → tree changed → proceed.
-		let read = 0;
 		const s = stageSession({
 			cwd: tmpDir,
 			state: freshRunState(),
 			lifecycle: new LifecycleDispatcher({ onStageRetry }),
-			worktreeDigest: () => (read++ === 0 ? "before-fix" : "after-fix"),
+			worktreeDigest: () => "before-fix",
 		});
 
-		const result = await handleRetry(childCtx(sent), s, 1, [], 5_000);
+		const result = await handleRetry(childCtx(sent), s, schemaRejection(), 5_000);
 
 		expect(onStageRetry).toHaveBeenCalledTimes(1);
-		// A fix-request prompt was sent into the child.
 		expect(sent.some((m) => m.includes("doesn't satisfy the expected output schema"))).toBe(true);
-		expect(result).toEqual({ kind: "ok" });
+		expect(result).toEqual({ kind: "ok", baselineDigest: "before-fix" });
 	});
 
-	it("handleRetry: an unchanged worktree after the fix → { aborted } with the unchanged-worktree message", async () => {
+	it("handleRetry: leaves the no-op decision until after re-production", async () => {
 		const sent: string[] = [];
 		const s = stageSession({
 			cwd: tmpDir,
 			state: freshRunState(),
-			// baseline === current → the fix changed nothing observable → abort.
 			worktreeDigest: () => "frozen",
 		});
 
-		const result = await handleRetry(childCtx(sent), s, 1, [], 5_000);
+		const result = await handleRetry(childCtx(sent), s, schemaRejection(), 5_000);
 
-		expect(result.kind).toBe("aborted");
-		if (result.kind !== "aborted") return;
-		expect(result.abort).toEqual({ kind: "fatal", message: ERR_VALIDATE_RETRY_UNCHANGED("test") });
+		expect(result).toEqual({ kind: "ok", baselineDigest: "frozen" });
 	});
 });
 

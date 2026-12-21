@@ -14,6 +14,7 @@
 
 ### Fixed
 
+- **Session output repair is bounded to one attempt.** Collector/parser output rejections, empty produces artifacts, and schema issues now re-prompt the same child once. Re-production compares kind, data, and artifact handle/role before deciding a no-op; outputless rejects skip digest reads. Promotion owns the same single repair on resume. Session `maxRetries` is ignored with a load warning when it differs from one; script retries are unchanged.
 - **Decision edges receive the run working directory.** `EdgeContext.cwd` now carries the same root as script and fanout contexts, and the chain runner passes it at the single `nextStage` call site. Routes can resolve relative artifact paths without guessing the working directory.
 
 ## [2.16.0] - 2026-11-26

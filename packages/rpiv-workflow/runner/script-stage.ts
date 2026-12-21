@@ -11,9 +11,9 @@
  * persists the JSONL row, advances the rolling primary slot, fires
  * lifecycle events, and recurses through the injected `advance`.
  *
- * The retry policy is the SHARED `runValidationRetryLoop`
- * (validate-output.ts) — same structure the skill path's extraction runs;
- * success persistence is the SHARED `persistStageSuccess` (audit-rows.ts) —
+ * The retry policy is `runValidationRetryLoop` (validate-output.ts), used only
+ * by the script path. Session extraction owns a separate fixed-one controller.
+ * Success persistence is the SHARED `persistStageSuccess` (audit-rows.ts) —
  * so the audit row shape, the lifecycle fire order (`onStageStart` →
  * `onStageRetry`* → `onStageEnd` | `onStageError`), and the
  * primary-artifact advance behaviour stay aligned across the two

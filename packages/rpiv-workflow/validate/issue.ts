@@ -71,6 +71,10 @@ export const ISSUE_DEFS = {
 		"error",
 		(p) => `maxRetries: ${p.value} — must be in [${p.min}, ${p.max}]`,
 	),
+	"max-retries-ignored": def<{ value: number }>(
+		"warning",
+		(p) => `maxRetries: ${p.value} — ignored on skill/prompt stages; session repair is fixed at one`,
+	),
 	"validate-timeout-out-of-range": def<{ value: number; min: number; max: number }>(
 		"error",
 		(p) => `validateTimeoutMs: ${p.value} — must be in [${p.min}, ${p.max}]`,

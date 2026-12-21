@@ -60,13 +60,11 @@ export const FAIL_VALIDATION_EXHAUSTED = (skill: string, failures: string): Fail
 });
 
 /**
- * Validation-retry mechanism-1 — the agent was asked to fix the artifact but changed nothing
- * observable in the worktree, so the `produce(attempt)` re-read + re-validate
- * cycle would just re-run the same failing validation. Routed as the extraction
- * retry loop's `Fatal.message` (the `{ kind: "aborted"; abort: { kind: "fatal" } }`
- * arm of `onRetry` in `packages/rpiv-workflow/sessions/extraction.ts`), so the
- * stage halts through the existing extraction-fatal path. Lands in
- * `state.termination.error` + the JSONL row's `errMsg` via `haltStageOrSoftHalt`.
+ * Validation-retry mechanism-1 — after re-production, both the worktree and
+ * the compared output are unchanged, so another validation would repeat the
+ * same failure. Outputless rejects do not consult the digest. The error lands
+ * in `state.termination.error` + the JSONL row's `errMsg` via
+ * `haltStageOrSoftHalt`.
  */
 export const ERR_VALIDATE_RETRY_UNCHANGED = (skill: string) =>
 	`${skill}: validation retry halted — the working tree was unchanged after the fix prompt (no observable edit detected to tracked files or .rpiv/artifacts/); refusing to re-run the same failing validation`;
@@ -400,19 +398,20 @@ export const MSG_RESUME_LOOP_MISMATCH = (stage: string) =>
 	`rpiv: loop "${stage}" changed on resume — cannot safely continue`;
 
 // ---------------------------------------------------------------------------
-// Session-backed resume (promotion + reattach) — notify-only progress toasts
-// + the fallback-ladder notice, plus the one model-facing reattach prompt
+// Session-backed resume (promotion) — notify-only progress toasts
+// + the fallback-ladder notice, plus legacy reattach exports
 // ---------------------------------------------------------------------------
 
 export const MSG_RESUME_PROMOTED = (skill: string) =>
 	`✓ ${skill}: interrupted session already produced the artifact — stage promoted to completed`;
 
+/** Legacy notice retained for compatibility. Promotion no longer emits this notice. */
 export const MSG_RESUME_REATTACHED = (skill: string) => `↻ ${skill}: reattached to interrupted session`;
 
 /**
- * One ladder-rung notice before a session-backed resume degrades to today's
- * cold re-run. `why` is a short human clause — "session file not found",
- * "host cannot switch sessions" — not a dispatch key (nothing parses it).
+ * One ladder-rung notice before a session-backed resume degrades to a cold
+ * re-run. `why` is a short human clause supplied by the caller, not a dispatch
+ * key (nothing parses it).
  */
 export const MSG_RESUME_SESSION_FALLBACK = (skill: string, why: string) =>
 	`rpiv: ${skill} — ${why}; re-running the stage from scratch`;
@@ -427,9 +426,8 @@ export const MSG_CONTINUE_FALLBACK = (skill: string) =>
 	`rpiv: ${skill} — no prior session to continue; running the stage fresh`;
 
 /**
- * Sent to the AGENT when a stage reattaches to its interrupted session
- * (model-facing prompt text — promotion already missed, so the artifact
- * was not announced or not written).
+ * Legacy prompt retained for compatibility. Session resume no longer sends
+ * this prompt; promotion owns one repair through the extraction controller.
  */
 export const REATTACH_PROMPT = (skill: string) =>
 	`The previous run of /skill:${skill} in this session was interrupted. ` +

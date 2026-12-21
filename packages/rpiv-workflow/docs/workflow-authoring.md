@@ -81,12 +81,11 @@ produces({
   loop: fanout({ units: myUnitsFn }),
 })
 
-// With validation retry
+// With one same-session repair (the session default)
 produces({
   outcome: myOutcome,
   outputSchema: typeboxSchema(Type.Object({ planPath: Type.String() })),
   onInvalid: "retry",    // default; "halt" to fail fast
-  maxRetries: 3,
 })
 ```
 
@@ -99,8 +98,8 @@ produces({
 | `outputSchema` | none | Standard Schema v1 validator for `output.data`. Enables gate routing. |
 | `inputSchema` | none | Standard Schema v1 validator for inherited upstream `output.data`. Rejection halts immediately. |
 | `reads` | none | `ReadonlyArray<StageRead>` (`string` \| `fanin(name)`) — names this stage consumes from `state.named`. Switches the prompt to the labelled-flag form. See [Multi-input stages](#multi-input-stages). |
-| `onInvalid` | `"retry"` | `"retry"` (re-invoke up to `maxRetries`) or `"halt"` (fail fast). |
-| `maxRetries` | — | Max retries on schema rejection. |
+| `onInvalid` | `"retry"` | `"retry"` (one repair on skill/prompt stages; up to `maxRetries` on script stages) or `"halt"` (fail fast). |
+| `maxRetries` | `1` | Script-stage retry budget. Skill/prompt stages ignore this field and warn when it is not 1. |
 | `validateTimeoutMs` | — | Timeout for async schemas. |
 | `loop` | none | `LoopDef` — opt-in unit loop authored via `fanout()` / `iterate()` / `assess()`. Expands the stage into one Pi session per unit through one driver. Mutually exclusive with `run`/`prompt` and `sessionPolicy: "continue"`. See [Loops](#loops-fanout--iterate--assess). |
 | `sessionPolicy` | `"fresh"` | `"fresh"` (new session) or `"continue"` (reuse prior session). |
@@ -221,7 +220,7 @@ A `Judge` names a dispatchable grading session. Author it with `judge({ ... })`,
 
 - **Dispatch is `skill` XOR `prompt`** (exactly one): `skill` dispatches `/skill:<skill> <producerHandle>` with the latest producer artifact auto-injected as the input handle; `prompt` sends raw text (the author embeds the handle/output themselves). Setting both is ambiguous; setting neither has nothing to dispatch — both throw.
 - **`outcome` is required** — it validates the verdict and names its own dedicated `state.named` channel. That channel's `.name` MUST differ from the producer outcome's name (a workflow-level check, since it needs the producer's identity).
-- **≥1-artifact constraint**: the judge's collector MUST materialize at least one artifact (e.g. a JSON verdict file whose parser yields `{ done, feedback }`). A judge session that collects zero artifacts is a **fatal halt** — no retry, no soft-stop.
+- **≥1-artifact constraint**: the judge's collector MUST materialize at least one artifact. A judge session that collects zero artifacts gets one repair attempt, then halts if the artifact is still missing.
 - **Skill label for per-unit consumers**: a `skill` judge's units carry that skill name in `onUnitStart`/`onUnitEnd` and the JSONL rows; a `prompt` judge dispatches under a synthetic label — **`<stageName>-judge`** on an `assess` site, **`<stageName>-verify`** on a `verify` site. Per-unit listeners that key on the dispatched skill (e.g. rpiv-pi's `models.json` `skills.<name>` model-override rung) can target a prompt-judge by adding an entry under that synthetic name; with no entry, judge units run on the baseline model.
 
 Keeping the termination predicate OFF `Judge` is what makes it reusable: both `assess()` and the per-stage `verify` field add their own `done(verdict)` predicate over the same opaque verdict `Output` (they share the `JudgedRepetition` vocabulary — `done` + `max`); [`panel()`](#adversarial-verification-panel) composes N judges into one verdict the same `done` reads. A panel therefore slots into any of them with zero per-site code.
@@ -294,7 +293,7 @@ const RETRIED = produces({
 });
 ```
 
-**Two budgets, two cost scales:** `verify.max` is the FULL-attempt budget — each attempt is a fresh session running the whole produce→validate→persist cycle. `stage.maxRetries` stays the orthogonal in-session schema-fix budget and remains live inside every attempt.
+**Two budgets, two cost scales:** `verify.max` is the FULL-attempt budget — each attempt is a fresh session running the whole produce→validate→persist cycle. The session controller's single in-session repair stays live inside every attempt. `stage.maxRetries` applies only to script stages.
 
 **Lifecycle (loop semantics):** a verified stage runs through the loop driver, so `onLoopStart` fires with `kind: "verify"`, each attempt/verdict fires `onUnitStart`/`onUnitEnd` (roles `"produce"`/`"verify"`), and the stage does NOT fire `onStageEnd` — observe units, not stage-end. A model-override listener resolves the judge's own skill through `onUnitStart`, exactly as for assess judges.
 
@@ -816,7 +815,7 @@ This determines `sessionPolicy`.
 When to add schemas:
 
 - **Add `outputSchema`** whenever a downstream edge uses `gate` or a `defineRoute` that reads `output.data`. The load-time validator enforces this — but fix it at authoring time, not after.
-- **Add `outputSchema`** when you want the runner to retry the stage on shape drift (`onInvalid: "retry"`, the default). This is useful when the skill's output is non-deterministic and might need a second attempt.
+- **Add `outputSchema`** when you want one same-session repair on shape drift (`onInvalid: "retry"`, the default). Script stages use `maxRetries` for additional attempts.
 - **Add `inputSchema`** when the downstream stage genuinely cannot proceed without specific upstream fields. A rejection on `inputSchema` halts immediately (no retry) — use it as a hard contract, not a soft warning.
 - **Default to sync** schemas for pure shape contracts. **Reach for async** only when correctness needs I/O (file existence checks, endpoint validation).
 
@@ -860,7 +859,7 @@ Follow this sequence when composing a new workflow:
 | `transcriptPathCollector` regex never tested against real output | Test the regex against a sample transcript before wiring it. A non-matching regex produces a fatal collector result silently. |
 | `gate` without `outputSchema` on the source stage | Caught by the validator, but cheaper to fix at authoring time. |
 | `terminal()` chosen because "it's the last stage" | `terminal` clears the rolling primary slot. If post-run inspection needs the artifact, use `acts` instead. |
-| Custom collector that doesn't handle the "nothing found" case | Return `{ kind: "fatal", message: "..." }` — the runner halts and surfaces the message. Don't silently return an empty artifact list from a `produces` stage. |
+| Custom collector that doesn't handle the "nothing found" case | Return `{ kind: "fatal", message: "..." }` — the runner gives one repair attempt, then halts if the rejection persists. Don't silently return an empty artifact list from a `produces` stage. |
 | `reads:` references a name no `produces` stage publishes | Load-time validator catches the typo. Confirm the upstream stage's `outcome.name ?? <record-key>` matches the name you're reading. |
 | Two stages publishing under different names when you wanted them to converge | Give both stages the same `OutputSpec.name` (typically via a shared outcome). The named-publish registry collapses convergent producers into one slot — there is no per-stage `publishes:` override knob. |
 
@@ -995,6 +994,8 @@ outputSchema: typeboxSchema(Type.Object({
 
 A schema rejection on `outputSchema` honours `onInvalid` (`"retry"` by default, `"halt"` to fail fast). A rejection on `inputSchema` halts immediately (no retry — the upstream stage is already frozen).
 
+Skill and prompt stages allow one same-session repair for collector/parser fatal returns, empty produces artifacts, and schema issues. Throws and timeouts halt immediately. `maxRetries` applies only to script stages; session values other than 1 warn at load.
+
 ## Complete example
 
 A full workflow with custom outcomes and conditional routing. This example uses only `@juicesharp/rpiv-workflow` primitives — no external convention packages:
@@ -1076,5 +1077,6 @@ Generated workflows must pass `validateWorkflow()` before writing. The validator
 - a judge's `outcome.name` must differ from the producer's publish name (`assess` and `verify`); `assess` composes with `reads` (the v1 restriction is lifted — round-0 producer args are derived by one authority and frozen by the resume fold at loop-generation open)
 - **prompt and fanout/iterate loops are mutually exclusive** — units own their prompts (`assess` loops and `verify` compose with prompt dispatch); prompt stages also cannot set `skill`, `run`, or `reads`; a `produces` prompt stage still needs an `outcome`; an empty prompt string is rejected
 - **Script stages cannot loop — write a loop inside run() instead**; they also cannot declare `skill`, `outcome`, `prompt`, or `sessionPolicy: "continue"`
+- Skill/prompt `maxRetries` values other than 1 produce a `max-retries-ignored` warning; script stages retain the range errors
 
 > **Important:** The `/wf` command blocks execution on any `severity: "error"` issue. Always validate before writing.

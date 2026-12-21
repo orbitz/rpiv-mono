@@ -87,8 +87,7 @@ export type SessionPolicy = (typeof SESSION_POLICIES)[number];
 
 /**
  * What happens when a stage's `outputSchema` rejects the extracted output:
- * - `"retry"` — re-invoke the stage up to `maxRetries`, threading the
- *   schema's issues back to the agent via a retry prompt.
+ * - `"retry"` — session stages re-prompt once; script stages re-invoke up to `maxRetries`.
  * - `"halt"` — record a terminal failure on the first rejection.
  */
 export const ON_INVALID_VALUES = ["retry", "halt"] as const;
@@ -210,10 +209,8 @@ interface StageDefBase<TIn = unknown, TOut = unknown> {
 	sessionPolicy: SessionPolicy;
 	/**
 	 * Standard Schema v1 validator run against `output.data` after the
-	 * stage's `Outcome` produces it (the typed record parsed out of the
-	 * agent's emitted artifact). On rejection the runner honours
-	 * `onInvalid` ("retry" by default, up to `maxRetries`; "halt" to fail
-	 * fast).
+	 * stage's `Outcome` produces it. Session stages allow one repair;
+	 * script stages allow `maxRetries`. `onInvalid: "halt"` fails fast.
 	 */
 	outputSchema?: StageSchema<unknown, TOut>;
 	/**
@@ -223,7 +220,9 @@ interface StageDefBase<TIn = unknown, TOut = unknown> {
 	 * frozen).
 	 */
 	inputSchema?: StageSchema<unknown, TIn>;
+	/** Repair policy for output rejection. */
 	onInvalid?: OnInvalid;
+	/** Script-stage retry budget. Skill/prompt stages ignore this field and warn at load when it differs from one. */
 	maxRetries?: number;
 	validateTimeoutMs?: number;
 	/**
@@ -479,6 +478,8 @@ interface ActsScriptOptions<TIn = unknown>
  * (`skill`, `run`, `reads`) are structurally absent (the `PromptStage` arm
  * pins them `never`). `outcome` is required (a `produces` stage always needs
  * one); `loop` is `AssessLoop` per the arm.
+ * `maxRetries` is accepted for compatibility but ignored with a load warning
+ * when it differs from one.
  */
 interface ProducesPromptOptions<TIn = unknown, TOut = unknown>
 	extends Pick<

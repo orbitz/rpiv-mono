@@ -1,14 +1,12 @@
 /**
- * Output-validation policy bounds — the retry-count and per-attempt timeout
- * clamps shared by the RUNTIME retry loop (`validate-output.ts`,
- * `sessions/extraction.ts`, `runner/input-validation.ts`) and the LOAD-TIME
- * stage-rule validator (`validate/stage-rules.ts`).
+ * Output-validation policy bounds — retry-count defaults and range limits for
+ * script stages and load-time rules, plus per-attempt timeout clamps shared by
+ * session extraction (`sessions/extraction.ts`) and input preflight
+ * (`runner/input-validation.ts`).
  *
  * A dependency-free LEAF (zero imports) so `validate/` can read the bounds
- * WITHOUT importing `validate-output.ts`, which also houses the runtime
- * `runValidationRetryLoop` engine — a definition-context module should not pull
- * a runtime control loop onto its dependency graph just to read six numbers.
- * `validate-output.ts` re-exports these so its runtime callers keep one import.
+ * WITHOUT importing `validate-output.ts`. `validate-output.ts` re-exports
+ * these so runtime callers keep one import.
  */
 
 export const MIN_VALIDATION_RETRIES = 1;
@@ -22,14 +20,10 @@ export const MIN_VALIDATION_RETRY_TIMEOUT_MS = 1_000;
 
 /**
  * Clamp `raw` to `[min, max]`, defaulting to `def` when `raw` is `undefined`.
- * The ONE runtime-clamp idiom shared by the runtime retry loop
- * (`sessions/extraction.ts:retryUntilValid` — retries + timeout) and the input
- * preflight (`runner/input-validation.ts:clampValidateTimeoutMs` — timeout).
- * Same defense-in-depth posture as the load-time `checkRange`: `validateWorkflow`
- * rejects out-of-range values at load, but programmatic callers that embed
- * `runWorkflow` can bypass it; clamping here means a misconfigured stage degrades
- * to the spec-default behavior instead of firing a 100ms timeout before a real
- * I/O probe gets a chance to settle.
+ * This helper is used only for `validateTimeoutMs` in session extraction and
+ * input preflight. Script retry counts use `DEFAULT_VALIDATION_RETRIES`
+ * directly and load-time range checks, not this helper. Programmatic callers
+ * that bypass load validation clamp to the nearest bound.
  */
 export function clampRange(raw: number | undefined, min: number, def: number, max: number): number {
 	return Math.max(min, Math.min(raw ?? def, max));

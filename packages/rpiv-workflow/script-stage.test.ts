@@ -159,6 +159,33 @@ describe("runScript", () => {
 		expect(events).toContain("onStageEnd:compute:script");
 	});
 
+	it("produces.script — maxRetries 2 still allows three productions", async () => {
+		let attempt = 0;
+		const workflow = defineWorkflow({
+			name: "retry-three",
+			start: "compute",
+			stages: {
+				compute: produces.script({
+					outputSchema: typeboxSchema(Type.Object({ n: Type.Integer({ minimum: 1 }) })),
+					maxRetries: 2,
+					run: () => {
+						attempt++;
+						return { kind: "count", artifacts: [], data: { n: 0 } };
+					},
+				}),
+			},
+			edges: { compute: "stop" },
+		});
+
+		const { events, listeners } = recordingListeners();
+		const chain = createMockSessionChain({ cwd: tmpDir, steps: [] });
+		const result = await runWorkflow(chain.ctx, { workflow, input: "x", lifecycle: listeners });
+
+		expect(result.success).toBe(false);
+		expect(attempt).toBe(3);
+		expect(events.filter((e) => e.startsWith("onStageRetry:compute:"))).toHaveLength(2);
+	});
+
 	// 4. produces.script with outputSchema rejecting maxRetries + 1 times:
 	//    terminal failure, onStageError fires.
 	it("produces.script — outputSchema exhausts retries → terminal failure + onStageError", async () => {

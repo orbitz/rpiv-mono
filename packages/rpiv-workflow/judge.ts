@@ -58,8 +58,8 @@ export interface NamedOutcome extends Outcome {
  *
  * ≥1-ARTIFACT CONSTRAINT: the collector MUST materialize at least one
  * artifact (e.g. a JSON verdict file whose parser yields `{ done, feedback }`).
- * A judge session whose collector returns zero artifacts is a **fatal halt**
- * via `enforceCompletionContract` — no retry, no soft-stop.
+ * A judge session whose collector returns zero artifacts triggers one
+ * same-session repair, then halts if the artifact is still missing.
  */
 interface JudgeBase {
 	outcome: NamedOutcome;

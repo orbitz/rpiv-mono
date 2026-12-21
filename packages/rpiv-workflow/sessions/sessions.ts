@@ -18,9 +18,8 @@
  *                          `postStage` below and `reattach.ts`.
  *   - success-persist.ts — `recordStageSuccess` + `unitEventOf`; consumed by
  *                          `postStage` below and `reattach.ts`.
- *   - reattach.ts        — session-backed resume (promotion + reattach); reuses
- *                          postStage / recordStageSuccess / the halt helpers
- *                          exported below instead of duplicating them.
+ *   - reattach.ts        — session-backed resume promotion; reuses
+ *                          produceAndValidateOutput / recordStageSuccess / the halt helpers.
  */
 
 import { WorkflowAbortError } from "../internal-utils.ts";
@@ -72,8 +71,8 @@ export async function continueStageSession(
 
 /**
  * Stage post-processing: classify outcome → produce & validate output →
- * persist → chain. Exported to the `reattach.ts` companion — a reattached
- * session's continuation runs this exact pipeline, byte-identical to live.
+ * persist → chain. Live and continue sessions use this pipeline. Resume
+ * promotion calls produceAndValidateOutput directly and shares its controller.
  *
  * TWO ctxs (detachment): `observerCtx` is the long-lived LAUNCHER/observer ctx the
  * walk threads — it stays valid across every stage, so the user-facing recording

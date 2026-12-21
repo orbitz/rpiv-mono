@@ -136,9 +136,8 @@ export interface JudgedRepetition {
  * Field semantics on top of the shared `JudgedRepetition` vocabulary:
  *  - `done` — the pass predicate (`true` = verified).
  *  - `max` — total attempt budget; each attempt is a FRESH session running
- *    the full produce→validate→persist cycle. Orthogonal to
- *    `stage.maxRetries` (the cheap in-session schema-fix budget, which stays
- *    live inside every attempt). Default 1 (gate-only).
+ *    the full produce→validate→persist cycle. Orthogonal to the fixed one
+ *    in-session repair inside every attempt. Default 1 (gate-only).
  *  - `feedForward` — REQUIRED when `max > 1` (without it the retried prompt
  *    would be byte-identical to the original and the model would have no
  *    signal about why it failed); never called when `max` is 1.

@@ -15,6 +15,8 @@
  *                                        kind = "artifacts").
  */
 
+import { isDeepStrictEqual } from "node:util";
+
 import type { StageDef, StageSchema } from "../api.ts";
 import { allocateStageNumber, currentStageRef } from "../audit.ts";
 import { lifecycleCtxFromSession } from "../events.ts";
@@ -33,14 +35,10 @@ import { effectiveOutputSchemaOf } from "../stage-identity.ts";
 import { type BranchEntry, readBranch } from "../transcript.ts";
 import type { StageSessionContext, WorkflowSessionContext } from "../types.ts";
 import {
-	DEFAULT_VALIDATION_RETRIES,
 	DEFAULT_VALIDATION_RETRY_TIMEOUT_MS,
 	describeFailure,
-	MAX_VALIDATION_RETRIES,
 	MAX_VALIDATION_RETRY_TIMEOUT_MS,
-	MIN_VALIDATION_RETRIES,
 	MIN_VALIDATION_RETRY_TIMEOUT_MS,
-	runValidationRetryLoop,
 	type SchemaValidationFailure,
 	type ValidationResult,
 	validateOutputData,
@@ -81,14 +79,9 @@ export async function produceAndValidateOutput(
 	const collectCtx = buildCollectCtx(s, branch, branchOffset);
 	const finalize = (parts: { kind: string; artifacts: readonly Artifact[]; data: unknown }) => wrapOutput(s, parts);
 
-	const first = await runOutcome(outcome, collectCtx, finalize);
-	if (first.kind === "fatal") return first;
-	const initialOutput = enforceCompletionContract(s.stage, s.skill, first.output);
-	if (initialOutput.kind === "fatal") return initialOutput;
-
-	if (!shouldValidateOutput(s, initialOutput.output)) return initialOutput;
-
-	return retryUntilValid(ctx, s, { outcome, collectCtx, finalize }, initialOutput.output);
+	const produced = await runOutcome(outcome, collectCtx, finalize);
+	const initial = produced.kind === "ok" ? enforceCompletionContract(s.stage, s.skill, produced.output) : produced;
+	return retryUntilValid(ctx, s, { outcome, collectCtx, finalize }, initial);
 }
 
 /**
@@ -161,7 +154,13 @@ function wrapOutput(
 	);
 }
 
-type RunOutcomeResult = { kind: "ok"; output: Output } | Fatal;
+export type OutputRejection =
+	| { kind: "collector"; message: string }
+	| { kind: "parser"; message: string }
+	| { kind: "contract"; message: string; output: Output }
+	| { kind: "schema"; failures: SchemaValidationFailure[]; output: Output };
+
+type ProductionResult = { kind: "ok"; output: Output } | { kind: "rejected"; rejection: OutputRejection } | Fatal;
 
 /**
  * The collector → parser pipeline. When `parser` is omitted, the
@@ -177,14 +176,16 @@ async function runOutcome(
 	outcome: Outcome,
 	ctx: CollectContext,
 	finalize: (parts: { kind: string; artifacts: readonly Artifact[]; data: unknown }) => Output,
-): Promise<RunOutcomeResult> {
+): Promise<ProductionResult> {
 	let collected: Awaited<ReturnType<typeof outcome.collector.collect>>;
 	try {
 		collected = await outcome.collector.collect(ctx);
 	} catch (e) {
 		return { kind: "fatal", message: ERR_COLLECTOR_THREW(ctx.skill, formatError(e)) };
 	}
-	if (collected.kind === "fatal") return collected;
+	if (collected.kind === "fatal") {
+		return { kind: "rejected", rejection: { kind: "collector", message: collected.message } };
+	}
 
 	if (!outcome.parser) {
 		return {
@@ -199,7 +200,9 @@ async function runOutcome(
 	} catch (e) {
 		return { kind: "fatal", message: ERR_PARSER_THREW(ctx.skill, formatError(e)) };
 	}
-	if (parsed.kind === "fatal") return parsed;
+	if (parsed.kind === "fatal") {
+		return { kind: "rejected", rejection: { kind: "parser", message: parsed.message } };
+	}
 	return {
 		kind: "ok",
 		output: finalize({
@@ -217,15 +220,15 @@ async function runOutcome(
  * `produces` (the stage promised an output and didn't deliver)
  * but a normal pass-through for `side-effect`.
  */
-function enforceCompletionContract(
-	stage: StageDef,
-	skill: string,
-	output: Output,
-): { kind: "ok"; output: Output } | Fatal {
+function enforceCompletionContract(stage: StageDef, skill: string, output: Output): ProductionResult {
 	if (stage.kind === "produces" && output.artifacts.length === 0) {
 		return {
-			kind: "fatal",
-			message: `${skill} finished without producing any artifact (collector returned an empty list)`,
+			kind: "rejected",
+			rejection: {
+				kind: "contract",
+				message: `${skill} finished without producing any artifact (collector returned an empty list)`,
+				output,
+			},
 		};
 	}
 	return { kind: "ok", output };
@@ -257,32 +260,20 @@ export const worktreeUnchangedSince = (baselineDigest: string | undefined, s: St
 
 /**
  * The retry-loop `produce` hook: re-production of the stage's output.
- *
- * `attempt === 0` is the fast-path — the initial output was already produced
- * and contract-checked before the retry loop opened (`produceAndValidateOutput`
- * ran `runOutcome` + `enforceCompletionContract` once), so it returns the
- * `initial` Output WITHOUT re-collection or re-checking the contract.
- *
- * `attempt > 0` re-reads the branch (the agent's fix landed as new messages),
- * re-runs the collector → parser pipeline (`runOutcome`), and re-checks the
- * completion contract. A fatal collector/parser/contract result maps onto
- * the engine's `{ kind: "aborted" }` arm (the loop halts with that message).
+ * Re-reads the branch (the agent's fix landed as new messages), re-runs the
+ * collector → parser pipeline (`runOutcome`), and re-checks the completion
+ * contract. The initial production already ran inside
+ * `produceAndValidateOutput` before the controller opened.
  */
-export async function produceAttempt(
+async function reproduceOutput(
 	ctx: WorkflowSessionContext,
 	s: StageSessionContext,
 	deps: RetryDeps,
-	initial: Output,
-	attempt: number,
-): Promise<{ kind: "ok"; value: Output } | { kind: "aborted"; abort: Fatal }> {
-	if (attempt === 0) return { kind: "ok", value: initial };
+): Promise<ProductionResult> {
 	const retryBranch = readBranch(ctx);
-	const retryCtx: CollectContext = { ...deps.collectCtx, branch: retryBranch };
-	const reRun = await runOutcome(deps.outcome, retryCtx, deps.finalize);
-	if (reRun.kind === "fatal") return { kind: "aborted", abort: reRun };
-	const contract = enforceCompletionContract(s.stage, s.skill, reRun.output);
-	if (contract.kind === "fatal") return { kind: "aborted", abort: contract };
-	return { kind: "ok", value: contract.output };
+	const produced = await runOutcome(deps.outcome, { ...deps.collectCtx, branch: retryBranch }, deps.finalize);
+	if (produced.kind !== "ok") return produced;
+	return enforceCompletionContract(s.stage, s.skill, produced.output);
 }
 
 /**
@@ -304,92 +295,124 @@ export async function validateOutput(
 }
 
 /**
- * The retry-loop `onRetry` hook: fired between a failed validate and the next
- * produce (`attempt` is 1-based). Sequence:
- *   1. Capture the worktree digest AT THE FAILED VALIDATE — nothing mutates
- *      the tree between `validate` failing and `onRetry` opening, so this
- *      equals the digest at the failure. Captured per-retry (NOT once before
- *      the loop): a later retry's "before" state is the tree AFTER the prior
- *      retry's fix, so a single pre-loop baseline would compare against a
- *      stale tree and false-abort every later retry.
+ * The repair seam: fired between a rejected production and re-production.
+ * Sequence:
+ *   1. Capture the worktree digest baseline — ONLY when the rejection carries
+ *      a produced Output (schema/contract). An outputless collector/parser
+ *      reject has nothing to compare, so the fixed one-repair budget is the
+ *      only bound and no digest is read.
  *   2. Fire `onStageRetry` before the agent is re-prompted (the ref shares the
  *      activation's allocator number via `currentStageRef` so listeners
  *      correlate retry ↔ end; graph position `stageIndex + 1` diverges past
  *      any loop).
  *   3. Re-prompt the agent (`askAgentToFix`); a throw becomes an abort.
- *   4. Gate on `worktreeUnchangedSince` — if the fix changed nothing
- *      observable, abort with the unchanged-worktree message instead of
- *      re-running the same failing validation.
+ *   4. Return the baseline for the caller's post-re-production no-op
+ *      comparison — the decision moved AFTER re-production (see
+ *      `retryUntilValid`), so this hook never aborts on a stale digest itself.
  */
 export async function handleRetry(
 	ctx: WorkflowSessionContext,
 	s: StageSessionContext,
-	attempt: number,
-	failures: SchemaValidationFailure[],
+	rejection: OutputRejection,
 	timeoutMs: number,
-): Promise<{ kind: "ok" } | { kind: "aborted"; abort: Fatal }> {
-	const baselineDigest = resolveDigest(s.worktreeDigest, s.cwd);
-	await s.lifecycle.fire(ctx, "onStageRetry", currentStageRef(s), attempt, lifecycleCtxFromSession(s));
+): Promise<{ kind: "ok"; baselineDigest: string | undefined } | { kind: "aborted"; abort: Fatal }> {
+	// An outputless reject (collector/parser) has no produced value to compare,
+	// so the fixed repair budget is the only bound — do not capture a digest.
+	const baselineDigest =
+		outputOfRejection(rejection) === undefined ? undefined : resolveDigest(s.worktreeDigest, s.cwd);
+	await s.lifecycle.fire(ctx, "onStageRetry", currentStageRef(s), 1, lifecycleCtxFromSession(s));
 	try {
-		await askAgentToFix(ctx, s, attempt, failures, timeoutMs);
+		await askAgentToFix(ctx, s, rejection, timeoutMs);
 	} catch (e) {
 		return { kind: "aborted", abort: { kind: "fatal", message: formatError(e) } };
 	}
-	if (worktreeUnchangedSince(baselineDigest, s)) {
-		return {
-			kind: "aborted",
-			abort: { kind: "fatal", message: ERR_VALIDATE_RETRY_UNCHANGED(s.skill) },
-		};
-	}
-	return { kind: "ok" };
+	return { kind: "ok", baselineDigest };
+}
+
+function rejectionLines(rejection: OutputRejection): string[] {
+	return rejection.kind === "schema" ? rejection.failures.map(describeFailure) : [rejection.message];
+}
+
+function terminalRejection(rejection: OutputRejection): OutputProduction {
+	return rejection.kind === "schema"
+		? validationExhausted(rejection.failures)
+		: { kind: "fatal", message: rejection.message };
+}
+
+async function evaluateProduction(
+	s: StageSessionContext,
+	produced: ProductionResult,
+	schema: StageSchema | undefined,
+	timeoutMs: number,
+): Promise<ProductionResult> {
+	if (produced.kind !== "ok" || !shouldValidateOutput(s, produced.output)) return produced;
+	const validation = await validateOutput(schema!, s.skill, timeoutMs, produced.output);
+	if (validation.kind === "aborted") return validation.abort;
+	if (validation.result.valid) return produced;
+	return {
+		kind: "rejected",
+		rejection: { kind: "schema", output: produced.output, failures: validation.result.failures },
+	};
+}
+
+function outputOfRejection(rejection: OutputRejection): Output | undefined {
+	return rejection.kind === "collector" || rejection.kind === "parser" ? undefined : rejection.output;
+}
+
+function outputOfProduction(produced: ProductionResult): Output | undefined {
+	if (produced.kind === "ok") return produced.output;
+	if (produced.kind === "rejected") return outputOfRejection(produced.rejection);
+	return undefined;
+}
+
+function outputComparisonValue(output: Output) {
+	return {
+		kind: output.kind,
+		data: output.data,
+		artifacts: output.artifacts.map((artifact) => ({ handle: artifact.handle, role: artifact.role })),
+	};
+}
+
+function outputsEquivalent(a: Output, b: Output): boolean {
+	return isDeepStrictEqual(outputComparisonValue(a), outputComparisonValue(b));
 }
 
 async function retryUntilValid(
 	ctx: WorkflowSessionContext,
 	s: StageSessionContext,
 	deps: RetryDeps,
-	initial: Output,
+	initial: ProductionResult,
 ): Promise<OutputProduction> {
-	const schema = effectiveOutputSchemaOf(s.stage, s.stageName, s.skillContracts)!;
-	const maxRetries = clampRange(
-		s.stage.maxRetries,
-		MIN_VALIDATION_RETRIES,
-		DEFAULT_VALIDATION_RETRIES,
-		MAX_VALIDATION_RETRIES,
-	);
+	const schema = effectiveOutputSchemaOf(s.stage, s.stageName, s.skillContracts);
 	const timeoutMs = clampRange(
 		s.stage.validateTimeoutMs,
 		MIN_VALIDATION_RETRY_TIMEOUT_MS,
 		DEFAULT_VALIDATION_RETRY_TIMEOUT_MS,
 		MAX_VALIDATION_RETRY_TIMEOUT_MS,
 	);
+	let current = initial;
+	let repairUsed = false;
 
-	// The retry policy delegates to the SHARED `runValidationRetryLoop` engine
-	// (validate-output.ts) — the same produce → validate → retry structure the
-	// script path runs. The three hooks are short named delegations:
-	//   - `produceAttempt` — `produce(0)` returns the already-produced `initial`;
-	//     `produce(n>0)` re-reads the branch, re-runs the collector/parser, and
-	//     re-checks the completion contract.
-	//   - `validateOutput` — `validateOrFatal`, mapping its `Fatal` onto the
-	//     engine's `{ kind: "aborted" }` abort arm.
-	//   - `handleRetry` — `onStageRetry` + `askAgentToFix`; a throw becomes an
-	//     abort, and the `worktreeUnchangedSince` gate aborts a no-op fix.
-	// `failFast` mirrors the script path's stop-flag polarity —
-	// `(onInvalid ?? "retry") === "halt"` is byte-identical to today's
-	// `onInvalid !== "halt"` loop-continue condition, just expressed as the
-	// engine's stop flag. Total productions stay bounded by `maxRetries + 1`.
-	const outcome = await runValidationRetryLoop<Output, Fatal>(
-		{ maxRetries, failFast: (s.stage.onInvalid ?? "retry") === "halt" },
-		{
-			produce: (attempt) => produceAttempt(ctx, s, deps, initial, attempt),
-			validate: (output) => validateOutput(schema, s.skill, timeoutMs, output),
-			onRetry: (attempt, failures) => handleRetry(ctx, s, attempt, failures, timeoutMs),
-		},
-	);
-
-	if (outcome.kind === "aborted") return outcome.abort;
-	if (outcome.kind === "exhausted") return validationExhausted(outcome.failures);
-	return { kind: "ok", output: outcome.value };
+	for (;;) {
+		const evaluated = await evaluateProduction(s, current, schema, timeoutMs);
+		if (evaluated.kind === "ok" || evaluated.kind === "fatal") return evaluated;
+		if (repairUsed || (s.stage.onInvalid ?? "retry") === "halt") return terminalRejection(evaluated.rejection);
+		repairUsed = true;
+		const retry = await handleRetry(ctx, s, evaluated.rejection, timeoutMs);
+		if (retry.kind === "aborted") return retry.abort;
+		const reproduced = await reproduceOutput(ctx, s, deps);
+		const previousOutput = outputOfRejection(evaluated.rejection);
+		const nextOutput = outputOfProduction(reproduced);
+		if (
+			previousOutput !== undefined &&
+			nextOutput !== undefined &&
+			worktreeUnchangedSince(retry.baselineDigest, s) &&
+			outputsEquivalent(previousOutput, nextOutput)
+		) {
+			return { kind: "fatal", message: ERR_VALIDATE_RETRY_UNCHANGED(s.skill || s.stageName) };
+		}
+		current = reproduced;
+	}
 }
 
 /**
@@ -402,6 +425,17 @@ async function retryUntilValid(
 const MSG_VALIDATION_RETRY_PROMPT = (skill: string, errorLines: string) =>
 	`The ${skill} artifact's frontmatter doesn't satisfy the expected output schema. ` +
 	"Fix only the fields listed below, then re-write the artifact at the same path (don't move it):\n\n" +
+	`${errorLines}`;
+
+/**
+ * The agent-facing repair prompt for a tagged collector/parser/contract
+ * rejection (a schema rejection keeps `MSG_VALIDATION_RETRY_PROMPT`).
+ * Unlike the schema prompt it names the artifact OR the terminal result
+ * block — the agent picks the channel its rejection came from.
+ */
+const MSG_OUTPUT_REPAIR_PROMPT = (stage: string, errorLines: string) =>
+	`The ${stage} stage output was rejected. ` +
+	"Fix only the problems listed below, then re-emit the required artifact or terminal result block:\n\n" +
 	`${errorLines}`;
 
 /**
@@ -432,15 +466,21 @@ async function validateOrFatal(
 async function askAgentToFix(
 	ctx: WorkflowSessionContext,
 	s: StageSessionContext,
-	attempt: number,
-	failures: SchemaValidationFailure[],
+	rejection: OutputRejection,
 	timeoutMs: number,
 ): Promise<void> {
-	const errorLines = failures.map((f) => ` • ${describeFailure(f)}`).join("\n");
+	const stage = s.skill || s.stageName;
+	const errorLines = rejectionLines(rejection)
+		.map((line) => ` • ${line}`)
+		.join("\n");
+	const prompt =
+		rejection.kind === "schema"
+			? MSG_VALIDATION_RETRY_PROMPT(stage, errorLines)
+			: MSG_OUTPUT_REPAIR_PROMPT(stage, errorLines);
 	await withTimeout(
-		resendIntoChild(ctx, MSG_VALIDATION_RETRY_PROMPT(s.skill, errorLines)),
+		resendIntoChild(ctx, prompt),
 		timeoutMs,
-		`${s.skill}: validation retry attempt ${attempt} exceeded ${timeoutMs}ms — agent did not settle`,
+		`${stage}: validation retry attempt 1 exceeded ${timeoutMs}ms — agent did not settle`,
 	);
 }
 

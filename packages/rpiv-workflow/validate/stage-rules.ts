@@ -287,7 +287,13 @@ function checkEnum(
 }
 
 function checkRetryBounds(stage: StageDef, report: ReportFn): void {
-	checkRange(report, "max-retries-out-of-range", stage.maxRetries, MIN_VALIDATION_RETRIES, MAX_VALIDATION_RETRIES);
+	if (stage.run) {
+		checkRange(report, "max-retries-out-of-range", stage.maxRetries, MIN_VALIDATION_RETRIES, MAX_VALIDATION_RETRIES);
+		return;
+	}
+	if (stage.maxRetries !== undefined && stage.maxRetries !== 1) {
+		report("max-retries-ignored", { value: stage.maxRetries });
+	}
 }
 
 function checkTimeoutBounds(stage: StageDef, report: ReportFn): void {

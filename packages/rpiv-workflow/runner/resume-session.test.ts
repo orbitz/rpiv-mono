@@ -1,29 +1,8 @@
 /**
- * Session-backed resume — end-to-end through `resumeWorkflow`:
- *
- *   - structured dispatch: failed trailer with `session` → promotion path
- *     (spawnChild with `reattach`); `session: null` → cold re-run
- *     (spawnChild without `reattach`);
- *   - PROMOTION: the adopted branch already announces the artifact →
- *     completed row, chain advances, nothing sent into the session
- *     (issue #70's scenario);
- *   - fallback ladder: no reattach / missing session file → notify +
- *     cold re-run;
- *   - reattach cancellation → sessionless skipped row (mirrors the
- *     live pre-open cancellation);
- *   - REATTACH: promotion miss → REATTACH_PROMPT + waitForIdle + the
- *     standard postStage (success persists; a second failure writes a
- *     session-backed failure row, keeping the run resumable);
- *   - continue-policy stages scope promotion extraction with the PERSISTED
- *     `branchOffset`.
- *
- * The host ctx is hand-rolled (not `createMockSessionChain`) because these
- * tests need a `spawnChild` that branches on the `reattach` option, which the
- * chain fixture doesn't model.
- *
- * NOTE: these exercise the resume ladder rewritten over `reattachChildSession`
- * (the detached replacement for `switchSession`); they run green once that
- * production rewrite lands.
+ * Session-backed resume end-to-end through resumeWorkflow.
+ * Promotion adopts the branch and owns at most one output repair.
+ * Failed trailers with a session reattach; sessionless trailers re-run cold.
+ * Validation and extraction failures keep the adopted session for resume.
  */
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -36,12 +15,7 @@ import type { Workflow } from "../api.ts";
 import { registerWorkflowExecutionHost } from "../execution-host.ts";
 import { fs as fsHandle } from "../handle.ts";
 import type { WorkflowSessionContext } from "../host.ts";
-import {
-	MSG_RESUME_PROMOTED,
-	MSG_RESUME_REATTACHED,
-	MSG_RESUME_SESSION_FALLBACK,
-	REATTACH_PROMPT,
-} from "../messages.ts";
+import { MSG_RESUME_PROMOTED, MSG_RESUME_SESSION_FALLBACK } from "../messages.ts";
 import type { CollectContext, Outcome } from "../output-spec.ts";
 import {
 	appendHeader,
@@ -348,18 +322,16 @@ describe("session-backed resume — fallback ladder", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Reattach (promotion miss → continue the session from its leaf)
+// Promotion repair (one prompt, then success or session-backed failure)
 // ---------------------------------------------------------------------------
-
-describe("session-backed resume — reattach", () => {
-	it("promotion miss → REATTACH_PROMPT into the session; agent finishes; normal success path", async () => {
+describe("session-backed resume — promotion repair", () => {
+	it("promotion repair → agent finishes; normal success path", async () => {
 		const file = writeSessionFile("sess-1");
 		writeRun([failedRow({ id: "sess-1", file })]);
 		const h = makeHarness({
 			switchBranch: [mockAssistantMessage("was mid-work, no artifact yet")],
 			onSessionSend: (msg, branch) => {
-				// The nudged agent finishes and announces.
-				if (msg === REATTACH_PROMPT("build")) {
+				if (msg.includes("stage output was rejected")) {
 					branch.push(mockAssistantMessage("finished — wrote .rpiv/artifacts/impl/late.md"));
 				}
 			},
@@ -368,18 +340,16 @@ describe("session-backed resume — reattach", () => {
 		const result = await resume(h.ctx, singleStageWorkflow(announceOutcome()));
 
 		expect(result.success).toBe(true);
-		expect(h.sentIntoSession).toEqual([REATTACH_PROMPT("build")]);
-		expect(h.notifications.some((n) => n.msg === MSG_RESUME_REATTACHED("build"))).toBe(true);
+		expect(h.sentIntoSession).toHaveLength(1);
+		expect(h.sentIntoSession[0]).toContain("stage output was rejected");
 		const rows = readAllStages(tmpDir, header.runId);
 		expect(rows.map((r) => r.status)).toEqual(["failed", "completed"]);
 		expect(result.lastArtifact).toBe(".rpiv/artifacts/impl/late.md");
 	});
 
-	it("reattach second failure → session-backed failure row (the run stays resumable)", async () => {
+	it("promotion repair second failure → session-backed failure row", async () => {
 		const file = writeSessionFile("sess-1");
 		writeRun([failedRow({ id: "sess-1", file })]);
-		// Agent never announces — promotion misses AND the reattached turn
-		// still produces nothing (produces-contract fatal).
 		const h = makeHarness({
 			switchBranch: [mockAssistantMessage("was mid-work, no artifact yet")],
 			onSessionSend: (_msg, branch) => {
@@ -390,9 +360,10 @@ describe("session-backed resume — reattach", () => {
 		const result = await resume(h.ctx, singleStageWorkflow(announceOutcome()));
 
 		expect(result.success).toBe(false);
+		expect(h.sentIntoSession).toHaveLength(1);
+		expect(h.sentIntoSession[0]).toContain("stage output was rejected");
 		const rows = readAllStages(tmpDir, header.runId);
 		expect(rows.map((r) => r.status)).toEqual(["failed", "failed"]);
-		// The new failure row carries the adopted session — resumable again.
 		expect(rows[1]?.session).toEqual({ id: "sess-1", file });
 	});
 });

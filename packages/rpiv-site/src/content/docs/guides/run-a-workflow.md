@@ -98,7 +98,7 @@ Same lifecycle, same JSONL audit, same place in the graph as a skill stage. `pro
 
 ### Typed contracts at the seams
 
-`inputSchema` and `outputSchema` are [Standard Schema v1](https://standardschema.dev) values: Zod, Valibot, ArkType, or TypeBox via the bundled `typeboxSchema` adapter. Sync resolves in a microtask and gives the skill precise retry diagnostics on shape drift. Async lets correctness reach into I/O ("the path the skill emitted must actually exist on disk," "the spec must validate against a live endpoint"), bounded by a per-stage `validateTimeoutMs` (default 5 min, clamped to [1 s, 30 min]). A rejection on `outputSchema` honours `onInvalid` (default `"retry"` with `maxRetries` defaulting to 1, so two attempts total, or `"halt"` to fail fast). A rejection on `inputSchema` is a hard contract that halts immediately, no retry path.
+`inputSchema` and `outputSchema` are [Standard Schema v1](https://standardschema.dev) values: Zod, Valibot, ArkType, or TypeBox via the bundled `typeboxSchema` adapter. Sync resolves in a microtask and gives the skill precise retry diagnostics on shape drift. Async lets correctness reach into I/O ("the path the skill emitted must actually exist on disk," "the spec must validate against a live endpoint"), bounded by a per-stage `validateTimeoutMs` (default 5 min, clamped to [1 s, 30 min]). A rejection on `outputSchema` honours `onInvalid` (default `"retry"`: one same-session repair on skill/prompt stages; script stages use `maxRetries`, defaulting to 1, or `"halt"` to fail fast). Session `maxRetries` values other than 1 warn at load and are ignored. A rejection on `inputSchema` is a hard contract that halts immediately, no retry path.
 
 ### Pluggable artifact resolution
 

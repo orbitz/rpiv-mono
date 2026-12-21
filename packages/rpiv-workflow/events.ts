@@ -177,7 +177,7 @@ export interface LifecycleListeners {
 	/** After the stage's success row lands in JSONL. `output` is the validated envelope. */
 	onStageEnd?(stage: StageRef, output: Output, ctx: LifecycleContext): void | Promise<void>;
 
-	/** After `outputSchema` rejection, before the runner re-prompts. `attempt` is 1-based. */
+	/** After a collector, parser, contract, or `outputSchema` rejection, before the runner re-prompts. `attempt` is 1-based. */
 	onStageRetry?(stage: StageRef, attempt: number, ctx: LifecycleContext): void | Promise<void>;
 
 	/** After the stage's "failed"/"aborted" row lands in JSONL. Terminal for the run. */

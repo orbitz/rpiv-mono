@@ -83,8 +83,9 @@ resume by. With no workflows registered anywhere, `/wf` says so and stops.
 - **Stages run detached and in parallel** — each stage, and each parallel
   branch, gets its own child session, up to the host's `maxConcurrency`.
 - **Bad stage output never reaches the next stage** — `outputSchema` /
-  `inputSchema` are [Standard Schema v1](https://standardschema.dev) values (Zod,
-  Valibot, ArkType, TypeBox), checked at both seams with bounded retries.
+  `inputSchema` are [Standard Schema v1](https://standardschema.dev) values.
+  Skill and prompt stages get one same-session repair; script stages use
+  bounded retries.
 - **Routing is data-driven and auditable** — `gate()` on numeric fields,
   `match()` on enums, `defineRoute()` for arbitrary TypeScript, and every
   no-match writes a note on the audit row instead of falling through silently.
@@ -105,10 +106,14 @@ The stage knobs most people touch:
 | Key | What it does | Default |
 | --- | --- | --- |
 | `sessionPolicy` | `"fresh"` starts a clean session; `"continue"` forks the predecessor's | `"fresh"` |
-| `onInvalid` | What to do when `outputSchema` rejects: `"retry"` or `"halt"` | `"retry"` |
-| `maxRetries` | Validation retries per stage, clamped to 1–3 | `1` |
+| `onInvalid` | `"retry"` repairs once on session stages; `"halt"` fails fast | `"retry"` |
+| `maxRetries` | Script-stage retry budget (default 1; load range 1–3); ignored with a warning on skill/prompt stages when not 1 | `1` |
 | `validateTimeoutMs` | Ceiling on one validate call, clamped to 1 s–30 min | `300000` |
 | `outcome` | How the stage's artifacts are collected and parsed — required on `produces()` | none |
+
+Skill and prompt stages allow one same-session repair for model-output rejection.
+`maxRetries` remains available for script stages and compatibility; session values
+other than 1 produce a load warning.
 
 > Config and pack files are TypeScript modules whose top-level code is evaluated
 > on load — the same trust boundary as an npm post-install script. Diff them

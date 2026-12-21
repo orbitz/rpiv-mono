@@ -70,10 +70,9 @@ export class SchemaTimeoutError extends Error {}
 
 /**
  * Hooks for `runValidationRetryLoop`. `H` is the caller's abort payload — a
- * tagged value that aborts the loop immediately (extraction's fatal arm; the
- * script path's already-recorded failure marker). Throws are NOT caught:
- * they propagate to the caller's own catch posture (the runner's single
- * catch site for the script path; extraction wraps inside its hooks).
+ * tagged value that aborts the loop immediately (the script path's
+ * already-recorded failure marker). Throws are NOT caught: they propagate
+ * to the caller's own catch posture.
  */
 export interface RetryLoopHooks<T, H> {
 	/** Produce attempt `n` (0-based; 0 = the initial production). */
@@ -93,12 +92,12 @@ export type RetryLoopOutcome<T, H> =
 	| { kind: "aborted"; abort: H };
 
 /**
- * THE produce → validate → retry policy loop, shared by the skill path
- * (extraction.ts — re-prompts the agent between attempts) and the script
- * path (script-stage.ts — re-invokes the function). One structure: produce,
- * validate, and while invalid — stop on `failFast` or a spent budget
- * (`"exhausted"`), otherwise fire the retry hook and go again. Total
- * productions are bounded by `maxRetries + 1`.
+ * THE produce → validate → retry policy loop used by the script path
+ * (script-stage.ts — re-invokes the function). Session extraction owns a
+ * separate fixed-one controller. One structure: produce, validate, and while
+ * invalid — stop on `failFast` or a spent budget (`"exhausted"`), otherwise
+ * fire the retry hook and go again. Total productions are bounded by
+ * `maxRetries + 1`.
  */
 export async function runValidationRetryLoop<T, H>(
 	policy: { maxRetries: number; failFast: boolean },
