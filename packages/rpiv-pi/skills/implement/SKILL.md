@@ -168,7 +168,10 @@ Every terminal run ends with one tilde-fenced `implement-result` JSON block. Put
 ~~~
 ```
 
-- Use `completed` only when every in-scope phase is done. Use `needs_revision` when the plan must change before work continues. Use `failed` for every other terminal failure.
+- Use `completed` only when every in-scope phase is done and every verification item is checked.
+- Use `needs_validation` when every automated verification item in scope is complete and only manual verification items remain. Use null feedback for this status.
+- Use `needs_revision` when the plan must change before work continues.
+- Use `failed` for every other terminal failure.
 - `phase` is the affected phase number, or `null` when no single phase owns the result.
 - `feedback` is a concise instruction for `revise` when the status is `needs_revision`. Otherwise, it is the failure reason or `null`.
 - `files_changed` counts the files this run changed. It does not count tests.
@@ -176,7 +179,7 @@ Every terminal run ends with one tilde-fenced `implement-result` JSON block. Put
 
 ## Present and Chain
 
-When the last in-scope phase is complete, print the **completion** closing block:
+When the last in-scope phase is complete and every verification item is checked, print the **completion** closing block:
 
 ```
 Implementation complete:
@@ -207,14 +210,14 @@ Please review the diff and let me know if anything should reopen a phase.
 ~~~
 ```
 
-If the run was paused mid-plan rather than completed, print the **paused** variant instead:
+If every in-scope automated verification item is complete but manual verification items remain, print the **manual-verification paused** variant instead:
 
 ```
-Implementation paused at Phase {N}:
+Implementation paused for manual verification at Phase {N}:
 `.rpiv/artifacts/plans/{filename}.md`
 
 {P} phases completed, {M} files changed, {T} tests passing.
-Outstanding: {list of unchecked items, blockers}.
+Outstanding: {list of unchecked manual verification items}.
 
 Please review what landed and let me know if anything needs to change before resuming.
 
@@ -222,21 +225,23 @@ Please review what landed and let me know if anything needs to change before res
 
 💬 Follow-up: surface code/plan mismatches inline via the `ask_user_question` flow ("Follow the plan / Skip this change / Update the plan") — that is implement's only in-skill follow-up surface. For plan-level changes run `/skill:revise <plan-path>` first.
 
-**Next step:** `/skill:revise .rpiv/artifacts/plans/{filename}.md "{concise revision instruction}"`, then `/skill:implement .rpiv/artifacts/plans/{filename}.md Phase {N}`.
+**Next step:** `/skill:validate .rpiv/artifacts/plans/{filename}.md` — verify the implementation and discharge the manual items.
 
 > 🆕 Tip: start a fresh session with `/new` first — chained skills work best with a clean context window.
 
 ~~~implement-result
 {
   "format": "implement-result-v1",
-  "status": "needs_revision",
+  "status": "needs_validation",
   "plan_path": ".rpiv/artifacts/plans/{filename}.md",
   "phase": {N},
-  "feedback": "{concise revision instruction}",
+  "feedback": null,
   "files_changed": {M}
 }
 ~~~
 ```
+
+For a plan change, use `needs_revision` with concise revision feedback. For a blocker that prevents completion, use `failed`. Do not use `needs_revision` for pending manual verification.
 
 ## Handle Follow-ups
 

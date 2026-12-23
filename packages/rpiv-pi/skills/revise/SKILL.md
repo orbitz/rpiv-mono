@@ -14,6 +14,9 @@ contract:
       properties:
         status:
           enum: [in-progress, in-review, ready]
+        # Published by the revise outcome; not required in plan frontmatter.
+        revise_status:
+          enum: [edited, no_change]
   consumes:
     reads:
       plans: {}
@@ -58,7 +61,10 @@ When this command is invoked:
 1. **Parse the input to identify**:
    - Workflow flags: `--plans <path>` (the plan to update) and `--reviews <path>` (review carrying the findings to apply). Both flags may repeat for multi-artifact upstreams.
    - Manual form: positional plan path + free-text feedback.
+   - Whether the input supplies both a plan path and feedback.
    - Whether the user accidentally provided a review artifact path as the positional plan in the manual form.
+
+   When either input form supplies both a plan path and feedback, proceed without interactive confirmation. Use the supplied feedback and continue to the update step.
 
 2. **Handle different input scenarios**:
 
@@ -158,7 +164,11 @@ Does this align with your intent?
 `Header` is capped at ≤16 characters (`MAX_HEADER_LENGTH = 16` — longer values are rejected).
 Use the `ask_user_question` tool to confirm before editing. Question: "{Summary of planned modifications}. Proceed with these edits?". Header: "Changes". Options: "Proceed (Recommended)" (Apply the planned changes to the existing plan); "Adjust approach" (Modify what will be changed before editing); "Show me first" (Show the exact text changes before applying).
 
+If the input supplies both a plan path and feedback, skip this confirmation and proceed directly to Step 4. Keep the confirmation for an interactive invocation without feedback.
+
 ### Step 4: Update the Plan
+
+**Verify before writing.** If the plan already satisfies the feedback and no edit is needed, make no write. Do not bump frontmatter, append a Follow-up section, or create a marker edit. Emit the terminal `no_change` result and stop. An `edited` result is valid only after a real plan change.
 
 1. **Make focused, precise edits** to the existing plan:
    - Use the Edit tool for surgical changes
@@ -183,6 +193,10 @@ Use the `ask_user_question` tool to confirm before editing. Question: "{Summary 
    - Keep language clear and actionable
 
 ### Step 5: Sync and Review
+
+For `no_change`, do not print "Plan updated" and do not perform the edited-plan sync steps. Do not append a Follow-up section. After the human closing text, emit the terminal `no_change` result.
+
+For `edited`, complete the existing sync and review steps, then emit the terminal `edited` result.
 
 1. **Present the changes made**:
    ```
@@ -209,10 +223,42 @@ Use the `ask_user_question` tool to confirm before editing. Question: "{Summary 
 
 ### Step 6: Handle Follow-ups
 
-- **Each invocation appends history.** Every `/skill:revise` call adds another timestamped Follow-up section — do not collapse history. Prior phase decisions stay visible.
-- **Bump frontmatter.** Update `last_updated` + `last_updated_by`; set `last_updated_note: "<one-line summary of revision>"`.
+- **Edited invocations append history.** Every edited `/skill:revise` call adds another timestamped Follow-up section — do not collapse history. Prior phase decisions stay visible.
+- **Edited invocations bump frontmatter.** Update `last_updated` + `last_updated_by`; set `last_updated_note: "<one-line summary of revision>"`.
+- **No-change invocations leave the plan byte-identical.** Do not append history or change frontmatter.
 - **Surgical edits only.** Make precise edits to specific phases or success criteria — not wholesale rewrites. Preserve good content that doesn't need changing.
 - **When to re-invoke instead.** For deep architectural changes, the upstream design or research is the right place to revise — re-run those rather than expanding revise's scope. The previous block's `Next step:` stays valid for the existing plan.
+
+## Terminal result contract
+
+Every terminal revise run ends with exactly one tilde-fenced `revise-result` JSON block as the last content in the final assistant message. Do not emit it for intermediate progress. The two blocks below are alternatives. Emit exactly one block, never both.
+
+Use `edited` only after a real plan change. Use `no_change` only after verifying that the input plan already satisfies the feedback and leaving the plan byte-identical. `plan_path` is the input plan path. Emit valid JSON with double quotes, no comments, and no trailing commas.
+
+For `no_change`, print a human closing block such as:
+
+No plan change is required:
+`.rpiv/artifacts/plans/{filename}.md`
+
+The plan already satisfies the feedback. No files were changed.
+
+Then emit exactly one result block for the outcome:
+
+~~~revise-result
+{
+  "format": "revise-result-v1",
+  "status": "edited",
+  "plan_path": ".rpiv/artifacts/plans/{filename}.md"
+}
+~~~
+
+~~~revise-result
+{
+  "format": "revise-result-v1",
+  "status": "no_change",
+  "plan_path": ".rpiv/artifacts/plans/{filename}.md"
+}
+~~~
 
 ## Important Guidelines
 
@@ -236,7 +282,7 @@ Use the `ask_user_question` tool to confirm before editing. Question: "{Summary 
    - Verify success criteria are still measurable
 
 4. **Be Interactive**:
-   - Confirm understanding before making changes
+   - Confirm understanding before making changes, except when the input supplies both a plan path and feedback
    - Show what you plan to change before doing it
    - Allow course corrections
    - Don't disappear into research without communicating

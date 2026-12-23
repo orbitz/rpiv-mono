@@ -377,8 +377,30 @@ describe("bundled skill contracts", () => {
 		const body = readFileSync(join(BUNDLED_SKILLS_DIR, "implement", "SKILL.md"), "utf-8");
 		expect(body).toContain("~~~implement-result");
 		expect(body).toContain('"status": "completed"');
+		expect(body).toContain('"status": "needs_validation"');
 		expect(body).toContain('"status": "needs_revision"');
+		expect(body).toContain("Implementation paused for manual verification at Phase {N}:");
+		expect(body).toContain('"feedback": null');
 		expect(body).toContain("Use `failed` for every other terminal failure");
+	});
+
+	it("revise declares its no-change result contract and terminal result blocks", () => {
+		const contract = declared.get("revise");
+		const data = contract?.produces?.data as
+			| { required?: string[]; properties?: { status?: { enum?: string[] }; revise_status?: { enum?: string[] } } }
+			| undefined;
+		expect(contract?.produces?.meta?.artifactKind).toBe("plan");
+		expect(data?.properties?.status?.enum).toEqual(["in-progress", "in-review", "ready"]);
+		expect(data?.properties?.revise_status?.enum).toEqual(["edited", "no_change"]);
+		expect(data?.required ?? []).not.toContain("revise_status");
+		const body = readFileSync(join(BUNDLED_SKILLS_DIR, "revise", "SKILL.md"), "utf-8");
+		expect(body).toContain("~~~revise-result");
+		expect(body).toContain('"format": "revise-result-v1"');
+		expect(body).toContain('"status": "edited"');
+		expect(body).toContain('"status": "no_change"');
+		expect(body).toContain("skip this confirmation");
+		expect(body).toContain("make no write");
+		expect(body).toContain("leave the plan byte-identical");
 	});
 
 	it("design, plan, and blueprint require a status:ready upstream via consumes.data", () => {
