@@ -163,6 +163,7 @@ Every terminal run ends with one tilde-fenced `implement-result` JSON block. Put
   "plan_path": ".rpiv/artifacts/plans/{filename}.md",
   "phase": 1,
   "feedback": "The plan change or failure reason, or null",
+  "manual_items": null,
   "files_changed": 0
 }
 ~~~
@@ -170,10 +171,13 @@ Every terminal run ends with one tilde-fenced `implement-result` JSON block. Put
 
 - Use `completed` only when every in-scope phase is done and every verification item is checked.
 - Use `needs_validation` when every automated verification item in scope is complete and only manual verification items remain. Use null feedback for this status.
+- Use `blocked` when you cannot continue without the developer. List each outstanding developer action in `manual_items`, one string per action.
 - Use `needs_revision` when the plan must change before work continues.
 - Use `failed` for every other terminal failure.
+- `needs_validation` continues to the validate stage and `blocked` stops for the developer.
 - `phase` is the affected phase number, or `null` when no single phase owns the result.
 - `feedback` is a concise instruction for `revise` when the status is `needs_revision`. Otherwise, it is the failure reason or `null`.
+- `manual_items` lists the outstanding developer actions when the status is `blocked`. Otherwise it is `null` or omitted.
 - `files_changed` counts the files this run changed. It does not count tests.
 - Emit valid JSON with double quotes, no comments, and no trailing commas. Emit exactly one block.
 
@@ -241,7 +245,38 @@ Please review what landed and let me know if anything needs to change before res
 ~~~
 ```
 
-For a plan change, use `needs_revision` with concise revision feedback. For a blocker that prevents completion, use `failed`. Do not use `needs_revision` for pending manual verification.
+For a plan change, use `needs_revision` with concise revision feedback. For a blocker that prevents completion, use `failed`. Do not use `needs_revision` for pending manual verification. For remaining work that needs the developer, use `blocked` and name each action in `manual_items`.
+
+When you cannot continue without the developer, print the **blocked** closing block instead:
+
+```
+Implementation blocked at Phase {N}:
+`.rpiv/artifacts/plans/{filename}.md`
+
+{P} phases completed, {M} files changed, {T} tests passing.
+Outstanding developer actions:
+- {action}
+
+Please complete every action above, then resume with `/skill:implement .rpiv/artifacts/plans/{filename}.md`.
+
+---
+
+💬 Follow-up: surface code/plan mismatches inline via the `ask_user_question` flow ("Follow the plan / Skip this change / Update the plan") — that is implement's only in-skill follow-up surface. For plan-level changes run `/skill:revise <plan-path>` first.
+
+**Next step:** complete the developer actions, then `/skill:implement .rpiv/artifacts/plans/{filename}.md`.
+
+~~~implement-result
+{
+  "format": "implement-result-v1",
+  "status": "blocked",
+  "plan_path": ".rpiv/artifacts/plans/{filename}.md",
+  "phase": {N},
+  "feedback": null,
+  "manual_items": ["{action}"],
+  "files_changed": {M}
+}
+~~~
+```
 
 ## Handle Follow-ups
 

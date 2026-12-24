@@ -10,7 +10,15 @@ import { defineRoute, type EdgeContext, gate, marksReadsData, match, STOP, type 
 import type { Output } from "./output.ts";
 import { eq, gt } from "./predicates.ts";
 import { edgeIsDecision, nextStage } from "./routing.ts";
-import { takeRouteNote } from "./routing-dsl.ts";
+import {
+	MANUAL_GATE_KIND,
+	ROUTE_GATE_KIND,
+	setRouteGateKind,
+	setRouteNote,
+	takeRouteGateKind,
+	takeRouteNote,
+	takeRouteNotePick,
+} from "./routing-dsl.ts";
 import type { RunState } from "./types.ts";
 
 const makeState = (outputData?: Record<string, unknown>): RunState => ({
@@ -302,5 +310,66 @@ describe("match", () => {
 
 	it('keeps distinct-typed values apart when deduping (0 ≠ "0" ≠ false)', () => {
 		expect(() => match("f", { a: 0, b: "0", c: false })).not.toThrow();
+	});
+});
+
+// ---------------------------------------------------------------------------
+// Route note kinds and the gate kind
+// ---------------------------------------------------------------------------
+
+describe("route note kinds and the gate kind", () => {
+	it("gate records its fallback note with kind no-match and clears the pick", () => {
+		const route = gate("count", { c: gt(0) }, "d");
+		expect(route(ctxOf({}))).toBe("d");
+		expect(takeRouteNotePick(route)).toEqual({
+			note: 'gate("count"): no branch matched value NaN — fell back to "d"',
+			kind: "no-match",
+		});
+		expect(takeRouteNotePick(route)).toBeUndefined();
+	});
+
+	it("match records its no-match note with kind no-match", () => {
+		const route = match("severity", { escalate: "p0" });
+		expect(route(ctxOf({ severity: "p9" }))).toBe(STOP);
+		expect(takeRouteNotePick(route)?.kind).toBe("no-match");
+		expect(takeRouteNotePick(route)).toBeUndefined();
+	});
+
+	it("setRouteNote defaults to the deliberate kind", () => {
+		const route = defineRoute(["stop"], () => "stop");
+		setRouteNote(route, "blocked on manual verification: run the check");
+		expect(takeRouteNotePick(route)).toEqual({
+			note: "blocked on manual verification: run the check",
+			kind: "deliberate",
+		});
+		expect(takeRouteNotePick(route)).toBeUndefined();
+	});
+
+	it("takeRouteNotePick clears the stored kind, so the next note defaults to deliberate", () => {
+		const route = defineRoute(["stop"], () => "stop");
+		setRouteNote(route, "gate saw a stray value", "no-match");
+		expect(takeRouteNotePick(route)?.kind).toBe("no-match");
+		setRouteNote(route, "developer action required");
+		expect(takeRouteNotePick(route)).toEqual({ note: "developer action required", kind: "deliberate" });
+	});
+
+	it("takeRouteNote still returns the note string and clears the pick", () => {
+		const route = defineRoute(["stop"], () => "stop");
+		setRouteNote(route, "stopped deliberately");
+		expect(takeRouteNote(route)).toBe("stopped deliberately");
+		expect(takeRouteNote(route)).toBeUndefined();
+	});
+
+	it("setRouteGateKind records a kind that takeRouteGateKind reads once then clears", () => {
+		const route = defineRoute(["stop"], () => "stop");
+		expect(takeRouteGateKind(route)).toBeUndefined();
+		setRouteGateKind(route, MANUAL_GATE_KIND);
+		expect(takeRouteGateKind(route)).toBe(MANUAL_GATE_KIND);
+		expect(takeRouteGateKind(route)).toBeUndefined();
+	});
+
+	it("pins the gate-kind contract the overlay writes by symbol", () => {
+		expect(MANUAL_GATE_KIND).toBe("manual-gate");
+		expect(ROUTE_GATE_KIND).toBe(Symbol.for("rpiv.workflow.routeGateKind"));
 	});
 });

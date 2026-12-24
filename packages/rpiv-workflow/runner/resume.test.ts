@@ -35,6 +35,7 @@ import {
 	type EdgeFn,
 	type FanoutFn,
 	type IterateFn,
+	MANUAL_GATE_KIND,
 	match,
 	produces,
 	setRouteNote,
@@ -2137,12 +2138,13 @@ describe("resumeWorkflow", () => {
 // ---------------------------------------------------------------------------
 
 /** A routed-stop RoutingDecision row (`chain-advance`'s stop-branch audit shape). */
-const stopRow = (fromStage: string, fromStageIndex: number, note?: string): RoutingDecision => ({
+const stopRow = (fromStage: string, fromStageIndex: number, note?: string, gateKind?: string): RoutingDecision => ({
 	type: "routing",
 	fromStageIndex,
 	fromStage,
 	decision: "stop",
 	...(note !== undefined ? { note } : {}),
+	...(gateKind !== undefined ? { gateKind } : {}),
 	ts: `t${fromStageIndex}`,
 });
 
@@ -2771,6 +2773,47 @@ describe("resumeWorkflow — gate-stop halts (the re-measure)", () => {
 		expect(result.success).toBe(false);
 		expect(result.error).toContain("still blocked");
 		expect(fixSpy).not.toHaveBeenCalled();
+	});
+
+	it("manual-gate halt: resume cold re-dispatches the halted side-effect stage instead of re-routing", async () => {
+		const fixSpy = vi.fn();
+		const verifySpy = vi.fn(() => ({ kind: "artifacts" as const, artifacts: [], data: {} }));
+		const note = "blocked on manual verification: run the check — developer action required";
+		const route: EdgeFn = defineRoute(["verify", "alt", "stop"], () => {
+			setRouteNote(route, note);
+			return "stop";
+		});
+		const wf: Workflow = {
+			name: "test-wf",
+			start: "fix",
+			stages: {
+				fix: acts.script({ run: fixSpy }),
+				verify: produces.script({ run: verifySpy }),
+				alt: produces.script({ run: () => ({ kind: "artifacts", artifacts: [], data: {} }) }),
+			},
+			edges: { fix: route, verify: "stop", alt: "stop" },
+		} as Workflow;
+
+		writeTrail([
+			{ session: null, stageNumber: 1, stage: "fix", status: "completed", ts: "t1", output: fakeOutput() },
+			stopRow("fix", 1, note, MANUAL_GATE_KIND),
+			gateHaltRow("fix", 2),
+		]);
+
+		const recon = await reconstructState(tmpDir, wf, baseHeader);
+		expect(recon.ok).toBe(true);
+		if (!recon.ok) return;
+		expect(recon.gateStop?.fromStage).toBe("fix");
+		expect(recon.gateStop?.gateKind).toBe(MANUAL_GATE_KIND);
+
+		const chain = createMockSessionChain({ cwd: tmpDir, steps: [] });
+		const result = await resumeWorkflow(chain.ctx, { workflow: wf, header: baseHeader, ref: "@ref" });
+
+		// The halted arm re-runs cold instead of re-routing to its onward target.
+		expect(fixSpy).toHaveBeenCalledTimes(1);
+		expect(verifySpy).not.toHaveBeenCalled();
+		expect(result.success).toBe(false);
+		expect(result.error).toContain(note);
 	});
 
 	it("side-effect gate: resume dispatches the sole onward target instead of replaying the arm", async () => {

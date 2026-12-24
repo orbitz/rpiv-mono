@@ -11,7 +11,7 @@
  * spelled as a module cycle.
  */
 
-import { type EdgeTarget, PROGRESS_VALUES, type ProgressValue, type StageDef, takeRouteNote } from "../api.ts";
+import { PROGRESS_VALUES, type ProgressValue, type StageDef, takeRouteGateKind, takeRouteNotePick } from "../api.ts";
 import { auditCtxFor, failedArgs, recordFatalFailure } from "../audit.ts";
 import { resolveSkill } from "../chain-state.ts";
 import { lifecycleCtxFor, skillStageRef } from "../events.ts";
@@ -66,27 +66,44 @@ export async function advanceChain(
 	const fromRef = skillStageRef(currentName, idx + 1, skill);
 
 	if (result.kind === "stop") {
-		const note = stopRouteNote(wasDecision, run.workflow.edges[currentName]);
-		if (wasDecision) auditRoutingDecision(hostCtx, run, idx, currentName, "stop", note);
+		// Read-and-clear the edge's pick BEFORE the audit write: the routing row
+		// and the halt text read the same note, kind and gate kind.
+		const edge = run.workflow.edges[currentName];
+		const pick = wasDecision && typeof edge === "function" ? takeRouteNotePick(edge) : undefined;
+		const gateKind = wasDecision && typeof edge === "function" ? takeRouteGateKind(edge) : undefined;
+		const note = pick?.note;
+		if (wasDecision) auditRoutingDecision(hostCtx, run, idx, currentName, "stop", note, gateKind);
 		await run.lifecycle.fire(hostCtx, "onRoute", fromRef, "stop", lifecycleCtxFor(run));
-		if (isBlockedGateStop(note)) {
-			return haltChain(hostCtx, run, currentName, skill, failedArgs(FAIL_GATE_STOP(currentName, note, run.runId)));
+		if (note !== undefined) {
+			// A noted decision stop halts the run: the note is the gate's own
+			// diagnostic or a deliberate stop instruction. A noteless stop (a
+			// custom edge returning STOP, or the ordinary end-of-chain stop)
+			// remains a completion.
+			return haltChain(
+				hostCtx,
+				run,
+				currentName,
+				skill,
+				failedArgs(FAIL_GATE_STOP(currentName, note, run.runId, pick?.kind)),
+			);
 		}
 		return finalizeWorkflow(hostCtx, run);
 	}
 
 	const nextName = result.stage;
 	if (wasDecision) {
-		// Read-and-clear the edge's ROUTE_NOTE BEFORE the guard's await and the
-		// audit write: `takeRouteNote` reads once, and the guard's note (verdict
-		// + budget arithmetic) composes onto the SAME routing row this pick
-		// produces. First-visit rows carry the edge note alone (no guard note);
-		// re-entry rows carry `[edgeNote, guardNote].join("; ")`.
+		// Read-and-clear the edge's note pick and gate kind BEFORE the guard's
+		// await and the audit write: `takeRouteNotePick` reads once, and the
+		// guard's note (verdict + budget arithmetic) composes onto the SAME
+		// routing row this pick produces. First-visit rows carry the edge note
+		// alone (no guard note); re-entry rows carry `[edgeNote, guardNote].join("; ")`.
 		const edge = run.workflow.edges[currentName];
-		const edgeNote = typeof edge === "function" ? takeRouteNote(edge) : undefined;
+		const pick = typeof edge === "function" ? takeRouteNotePick(edge) : undefined;
+		const gateKind = typeof edge === "function" ? takeRouteGateKind(edge) : undefined;
+		const edgeNote = pick?.note;
 		const guard = await evaluateBackwardJumpGuard(run, nextName);
 		const note = guard.kind === "re-entry" ? [edgeNote, guard.note].filter(Boolean).join("; ") : edgeNote;
-		auditRoutingDecision(hostCtx, run, idx, currentName, nextName, note);
+		auditRoutingDecision(hostCtx, run, idx, currentName, nextName, note, gateKind);
 		if (guard.kind === "re-entry" && guard.halt) {
 			// Trip order: routing row (with the composed note) FIRST, then
 			// exactly one failure row; `onRoute` fires after neither — the
@@ -125,16 +142,9 @@ function auditRoutingDecision(
 	idx: number,
 	currentName: string,
 	nextName: string,
-	noteOverride?: string,
+	note: string | undefined,
+	gateKind: string | undefined,
 ): void {
-	// Read-and-clear any note the edge attached to THIS pick (e.g. gate's
-	// fallback-fired diagnostic). Same tick as the invocation — no other
-	// decision can interleave. `undefined` is dropped by JSON.stringify.
-	// The stop branch reads the note BEFORE calling here (it decides
-	// halt-vs-finalize on it) and passes it as `noteOverride` — takeRouteNote
-	// is read-and-clear, so a second read would see nothing.
-	const edge = run.workflow.edges[currentName];
-	const note = noteOverride ?? (typeof edge === "function" ? takeRouteNote(edge) : undefined);
 	const fromStageIndex = idx + 1;
 	const wrote = appendRoutingDecision(run.cwd, run.runId, {
 		type: "routing",
@@ -142,6 +152,7 @@ function auditRoutingDecision(
 		fromStage: currentName,
 		decision: nextName,
 		note,
+		gateKind,
 		ts: nowIso(),
 	});
 	if (!wrote) {
@@ -315,28 +326,3 @@ async function haltOnRoutingError(
 	);
 	return "halted";
 }
-
-/**
- * Read the ROUTE_NOTE a decision EdgeFn attached to its most recent pick,
- * or undefined when the stop did not come from a decision edge function.
- *
- * Returns the note VALUE, not a boolean — `takeRouteNote` reads the
- * `ROUTE_NOTE` symbol once then clears it (read-and-clear), so a boolean
- * variant called twice would see undefined on the second read. The single
- * returned note is threaded to both the audit row and the halt-vs-finalize
- * decision. Non-decision stops and declarative edges (string / STOP) carry
- * no note.
- */
-const stopRouteNote = (wasDecision: boolean, edge: EdgeTarget): string | undefined =>
-	wasDecision && typeof edge === "function" ? takeRouteNote(edge) : undefined;
-
-/**
- * A decision stop carrying a ROUTE_NOTE is `match`'s no-fallback
- * termination: the gate found no branch for the value it read (typically
- * a failed verdict on a pass-only gate). That run is BLOCKED awaiting
- * intervention, not complete — halt via `haltChain` so the trail and the
- * lane show a stopped run instead of a silent ✓. A noteless decision stop
- * (a custom edge deliberately returning STOP) and the ordinary
- * end-of-chain stop remain completions.
- */
-const isBlockedGateStop = (note: string | undefined): note is string => note !== undefined;

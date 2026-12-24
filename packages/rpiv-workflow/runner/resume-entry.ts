@@ -12,7 +12,7 @@ import {
 	ERR_RESUME_STAGE_GONE,
 	ERR_RESUME_VERSION_MISMATCH,
 } from "../messages.ts";
-import { STOP } from "../routing-dsl.ts";
+import { MANUAL_GATE_KIND, STOP } from "../routing-dsl.ts";
 import { STATE_SCHEMA_VERSION } from "../state/index.ts";
 import type { RunContext, WorkflowHostContext } from "../types.ts";
 import { recordEntryThrow } from "./failure.ts";
@@ -30,6 +30,9 @@ import { advance, buildLoopDeps, dispatchStageOrRecordFailure, resumeStageWithSe
  *   - gate-stop halt on a side-effect stage → dispatch the gate's sole
  *     non-stop target, or re-route (idempotent re-stop) when the target is
  *     ambiguous — NEVER replay the arm (see the arm's comment);
+ *   - manual-gate halt (`gateKind: MANUAL_GATE_KIND`) → skip the side-effect
+ *     re-route and fall through to the failed/aborted arm, so the halted stage
+ *     re-runs cold (the stop waits for a developer action, not a re-measure);
  *   - failed/aborted trailer → session-backed rows try promotion/reattach
  *     (`resumeStageWithSession`); sessionless rows re-run cold (today's
  *     behavior). Dispatch keys on the STRUCTURED `session` field, mirroring
@@ -94,8 +97,14 @@ export function selectResumeEntry(
 	// re-fires the edge over the replayed channels, which either picks a live
 	// onward branch or re-stops with the same note (an idempotent halt, zero
 	// side effects). Only a PRODUCES gate stage takes the re-dispatch below,
-	// where re-running IS the re-measure (fresh judgment, route re-folds).
-	if (recon.gateStop && run.workflow.stages[last.stage]?.kind === "side-effect") {
+	// where re-running IS the re-measure (fresh judgment, route re-folds). A
+	// manual-gate halt is excluded: it waits for a developer action, so the
+	// halted stage re-runs cold instead.
+	if (
+		recon.gateStop &&
+		recon.gateStop.gateKind !== MANUAL_GATE_KIND &&
+		run.workflow.stages[last.stage]?.kind === "side-effect"
+	) {
 		const onward = soleOnwardTarget(run.workflow, last.stage);
 		return onward !== undefined
 			? () => guardResumeEntry(ctx, onward, run, () => dispatchStageOrRecordFailure(ctx, onward, idx + 1, run))

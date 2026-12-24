@@ -97,7 +97,10 @@ export type ReconstructResult =
 			 * stage (the [stop row, `FAIL_GATE_STOP` row] pair chain-advance
 			 * writes for a noted decision stop). The entry selector uses it to
 			 * pick the re-measure path for a side-effect gate stage — an ordinary
-			 * stage failure (no stop row behind it) never sets this.
+			 * stage failure (no stop row behind it) never sets this. The row
+			 * carries `gateKind` when the deciding edge set one
+			 * (`MANUAL_GATE_KIND` marks a halt that waits for a developer action,
+			 * so the entry selector re-dispatches the halted stage cold).
 			 */
 			gateStop?: RoutingDecision;
 	  }

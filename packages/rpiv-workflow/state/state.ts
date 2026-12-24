@@ -322,6 +322,13 @@ export interface RoutingDecision {
 	 * fired." Absent for ordinary matched decisions.
 	 */
 	note?: string;
+	/**
+	 * What kind of gate stopped the run, when the deciding `EdgeFn` set one (the
+	 * `ROUTE_GATE_KIND` channel) — e.g. `"manual-gate"`: the stop waits for a
+	 * developer action, so resume re-dispatches the halted stage cold instead
+	 * of re-routing it. Absent for ordinary decisions and stops.
+	 */
+	gateKind?: string;
 	ts: string;
 }
 

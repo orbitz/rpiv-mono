@@ -5,6 +5,7 @@ import { createMockPi, createMockSessionChain, mockAssistantMessage } from "@jui
 import { Type } from "typebox";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
+	EdgeFn,
 	EdgeTarget,
 	FanoutFn,
 	ProgressValue,
@@ -14,7 +15,17 @@ import type {
 	StageSchema,
 	Workflow,
 } from "./api.ts";
-import { defineRoute, defineWorkflow, gate, match, produces, setRouteNote, terminal } from "./api.ts";
+import {
+	defineRoute,
+	defineWorkflow,
+	gate,
+	MANUAL_GATE_KIND,
+	match,
+	produces,
+	setRouteGateKind,
+	setRouteNote,
+	terminal,
+} from "./api.ts";
 import { registerBuiltIns } from "./built-ins.ts";
 import { LifecycleDispatcher } from "./events.ts";
 import { fs as fsHandle } from "./handle.ts";
@@ -1965,6 +1976,72 @@ describe("runWorkflow", () => {
 			const failureRow = stages.find((s) => s.status === "failed");
 			expect(failureRow).toMatchObject({ stage: "code-review", status: "failed" });
 			expect(String(failureRow?.errMsg)).toMatch(/matched no branch/);
+		});
+
+		it("a deliberate noted stop fails with the note wording and carries no gate kind", async () => {
+			writeArtifact(tmpDir, ".rpiv/artifacts/research/r.md");
+			const chain = createMockSessionChain({
+				cwd: tmpDir,
+				steps: [{ branch: [mockAssistantMessage("Wrote .rpiv/artifacts/research/r.md")] }],
+			});
+			const note = "blocked on manual verification: run the check — developer action required";
+			const route: EdgeFn = defineRoute(
+				["research", "commit"],
+				() => {
+					setRouteNote(route, note);
+					return "stop";
+				},
+				{ readsData: false },
+			);
+			const workflow = wf("flow", ["research", "commit"], {}, { research: route });
+
+			const result = await runWorkflow(chain.ctx, { workflow, input: "x" });
+
+			expect(result.success).toBe(false);
+			expect(result.error).toBe(`Workflow stopped at "research": ${note}`);
+			expect(result.error).not.toMatch(/matched no branch/);
+			const rows = readRoutingDecisions(tmpDir, result.runId!);
+			expect(rows).toHaveLength(1);
+			expect(rows[0]).toMatchObject({ fromStage: "research", decision: "stop", note });
+			expect(rows[0]!.gateKind).toBeUndefined();
+		});
+
+		it("a manual-gate stop writes gateKind on the routing row and clears it on the next pick", async () => {
+			writeArtifact(tmpDir, ".rpiv/artifacts/research/r.md");
+			writeArtifact(tmpDir, ".rpiv/artifacts/research/r2.md");
+			const note = "blocked on manual verification: run the check — developer action required";
+			let picks = 0;
+			const route: EdgeFn = defineRoute(
+				["research", "commit"],
+				() => {
+					picks++;
+					setRouteNote(route, note);
+					if (picks === 1) setRouteGateKind(route, MANUAL_GATE_KIND);
+					return "stop";
+				},
+				{ readsData: false },
+			);
+			const workflow = wf("flow", ["research", "commit"], {}, { research: route });
+
+			const first = await runWorkflow(
+				createMockSessionChain({
+					cwd: tmpDir,
+					steps: [{ branch: [mockAssistantMessage("Wrote .rpiv/artifacts/research/r.md")] }],
+				}).ctx,
+				{ workflow, input: "x" },
+			);
+			expect(first.success).toBe(false);
+			expect(readRoutingDecisions(tmpDir, first.runId!)[0]?.gateKind).toBe(MANUAL_GATE_KIND);
+
+			const second = await runWorkflow(
+				createMockSessionChain({
+					cwd: tmpDir,
+					steps: [{ branch: [mockAssistantMessage("Wrote .rpiv/artifacts/research/r2.md")] }],
+				}).ctx,
+				{ workflow, input: "x" },
+			);
+			expect(second.success).toBe(false);
+			expect(readRoutingDecisions(tmpDir, second.runId!)[0]?.gateKind).toBeUndefined();
 		});
 
 		it("a matched branch reaching the chain's natural end still completes (no spurious failure)", async () => {

@@ -138,13 +138,44 @@ export function defineRoute(targets: readonly string[], fn: EdgePredicate, opts?
 export const ROUTE_NOTE: unique symbol = Symbol.for("rpiv.workflow.routeNote");
 
 /**
+ * Symbol under which an `EdgeFn` records the KIND of its most recent note:
+ * `"no-match"` for `gate`/`match`'s diagnostic (the value matched no branch),
+ * `"deliberate"` for every other note (a bespoke gate stopped the run on
+ * purpose). The runner reads it with the note through `takeRouteNotePick` so
+ * the halt text names the right remedy. `Symbol.for` plumbing like
+ * `ROUTE_NOTE`; not re-exported from `registration.ts`.
+ */
+export const ROUTE_NOTE_KIND: unique symbol = Symbol.for("rpiv.workflow.routeNoteKind");
+
+/** What a route note means: a `gate`/`match` no-match, or a deliberate stop. */
+export type RouteNoteKind = "deliberate" | "no-match";
+
+/** One note pick — the note text and the kind it was attached with. */
+export interface RouteNotePick {
+	note: string;
+	kind: RouteNoteKind;
+}
+
+/**
+ * Read-and-clear the note and its kind together. Returns undefined when the
+ * edge recorded nothing (the common case). `takeRouteNote` delegates here so
+ * the two channels are never read out of step.
+ */
+export function takeRouteNotePick(fn: EdgeFn): RouteNotePick | undefined {
+	const note = readSymbol<string>(fn, ROUTE_NOTE);
+	if (note === undefined) return undefined;
+	const kind = readSymbol<RouteNoteKind>(fn, ROUTE_NOTE_KIND) ?? "deliberate";
+	markSymbol(fn, ROUTE_NOTE, undefined);
+	markSymbol(fn, ROUTE_NOTE_KIND, undefined);
+	return { note, kind };
+}
+
+/**
  * Read-and-clear the note an `EdgeFn` attached to its most recent invocation.
  * Returns undefined when the edge recorded nothing (the common case).
  */
 export function takeRouteNote(fn: EdgeFn): string | undefined {
-	const note = readSymbol<string>(fn, ROUTE_NOTE);
-	if (note !== undefined) markSymbol(fn, ROUTE_NOTE, undefined);
-	return note;
+	return takeRouteNotePick(fn)?.note;
 }
 
 /**
@@ -155,10 +186,36 @@ export function takeRouteNote(fn: EdgeFn): string | undefined {
  * in the same tick and persists it on the `RoutingDecision` row, where
  * `summarizeRun` surfaces it as a stopped run's reason. A note set on a pick
  * the audit never reads (e.g. under a test harness) is simply overwritten by
- * the next call.
+ * the next call. `kind` defaults to `"deliberate"`: only a no-match diagnostic
+ * passes `"no-match"`.
  */
-export function setRouteNote(fn: EdgeFn, note: string): void {
+export function setRouteNote(fn: EdgeFn, note: string, kind: RouteNoteKind = "deliberate"): void {
 	markSymbol(fn, ROUTE_NOTE, note);
+	markSymbol(fn, ROUTE_NOTE_KIND, kind);
+}
+
+/**
+ * Symbol under which an `EdgeFn` records the KIND of gate that stopped the run
+ * — today only `MANUAL_GATE_KIND`: a stop that waits for a developer action, so
+ * resume re-dispatches the halted stage cold instead of re-routing it.
+ * Framework plumbing like `ROUTE_NOTE`; `setRouteGateKind` is the authoring
+ * dual and `takeRouteGateKind` the runner's read-and-clear.
+ */
+export const ROUTE_GATE_KIND: unique symbol = Symbol.for("rpiv.workflow.routeGateKind");
+
+/** The gate kind marking a stop that waits for a developer action. */
+export const MANUAL_GATE_KIND = "manual-gate" as const;
+
+/** Attach a gate kind to an `EdgeFn`'s CURRENT pick, beside its `setRouteNote`. */
+export function setRouteGateKind(fn: EdgeFn, kind: string): void {
+	markSymbol(fn, ROUTE_GATE_KIND, kind);
+}
+
+/** Read-and-clear the gate kind an `EdgeFn` attached to its most recent pick. */
+export function takeRouteGateKind(fn: EdgeFn): string | undefined {
+	const kind = readSymbol<string>(fn, ROUTE_GATE_KIND);
+	if (kind !== undefined) markSymbol(fn, ROUTE_GATE_KIND, undefined);
+	return kind;
 }
 
 /**
@@ -227,7 +284,11 @@ export function gate(field: string, branches: Record<string, NumericPredicate>, 
 		for (const target of branchTargets) {
 			if (branches[target]!(value)) return target;
 		}
-		markSymbol(route, ROUTE_NOTE, `gate("${field}"): no branch matched value ${value} — fell back to "${otherwise}"`);
+		setRouteNote(
+			route,
+			`gate("${field}"): no branch matched value ${value} — fell back to "${otherwise}"`,
+			"no-match",
+		);
 		return otherwise;
 	});
 	return route;
@@ -324,12 +385,12 @@ export function match(field: string, branches: Record<string, MatchValue>, opts?
 			for (const target of branchTargets) {
 				if (raw === branches[target]) return target;
 			}
-			markSymbol(
+			setRouteNote(
 				route,
-				ROUTE_NOTE,
 				`match("${field}"): value ${JSON.stringify(raw ?? null)} matched no branch — ${
 					fallback ? `fell back to "${fallback}"` : `terminated (no fallback)`
 				}`,
+				"no-match",
 			);
 			return noMatch;
 		},

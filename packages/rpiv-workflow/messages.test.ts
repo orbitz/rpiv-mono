@@ -23,7 +23,9 @@ import {
 	BACKWARD_JUMP_LIMIT_HEAD,
 	ERR_RESUME_LOOP_MISMATCH,
 	FAIL_BACKWARD_JUMP_EXHAUSTED,
+	FAIL_GATE_STOP,
 	FAIL_LOOP_CAP_HALT,
+	isExhaustionHalt,
 	MSG_LOOP_CAP_ADVANCE,
 	MSG_LOOP_ZERO_UNITS,
 	MSG_RESUME_LOOP_MISMATCH,
@@ -271,5 +273,45 @@ describe("FAIL_BACKWARD_JUMP_EXHAUSTED — ceiling arm (maxLaps)", () => {
 			toast: 'rpiv: backward-jump limit exceeded — "a" re-entered 4 times (max 3) — stopping workflow to prevent infinite loop',
 			error: 'Backward-jump limit exceeded: stage "a" re-entered 4 times (max 3)',
 		});
+	});
+});
+
+describe("FAIL_GATE_STOP — deliberate, no-match and exhaustion classes", () => {
+	it("a deliberate stop names the note and the resume remedy, with no `matched no branch`", () => {
+		const note = "blocked on manual verification: revision: run the check — developer action required";
+		const f = FAIL_GATE_STOP("fix", note, "run-1");
+		expect(f.error).toBe(`Workflow stopped at "fix": ${note}`);
+		expect(f.toast).toBe(`✗ workflow stopped at "fix" — ${note}; address it, then resume with /wf @run-1`);
+		expect(f.toast).not.toContain("matched no branch");
+		expect(f.error).not.toContain("matched no branch");
+	});
+
+	it("a no-match kind keeps the routing-gate wording", () => {
+		const note = 'match("verdict"): value "x" matched no branch — terminated (no fallback)';
+		const f = FAIL_GATE_STOP("fix", note, "run-1", "no-match");
+		expect(f.error).toBe(`Routing gate after "fix" matched no branch: ${note}`);
+		expect(f.toast).toContain("its routing gate matched no branch");
+		expect(f.toast).toContain("resume with /wf @run-1");
+	});
+
+	it("exhaustion wins over a kind", () => {
+		const note = "plan red — 3/3 rounds spent; 1 failure(s), first: missing await";
+		const f = FAIL_GATE_STOP("plan-gate", note, "run-1", "deliberate");
+		expect(f.error).toBe(`Workflow halted at "plan-gate" (budget exhausted): ${note}`);
+		expect(f.toast).toContain("start a fresh run");
+	});
+
+	it("the scope-tier note with the old integrity stop phrasing renders the deliberate arm", () => {
+		const note = 'scope-check verdict "x" is not a scope tier — terminated (integrity stop)';
+		expect(isExhaustionHalt(note)).toBe(false);
+		const f = FAIL_GATE_STOP("fix", note, "run-1", "deliberate");
+		expect(f.error).toBe(`Workflow stopped at "fix": ${note}`);
+	});
+
+	it("a `no gate record` note stays an exhaustion halt", () => {
+		const note = "plan-verdicts: no gate record — terminated (integrity stop)";
+		expect(isExhaustionHalt(note)).toBe(true);
+		const f = FAIL_GATE_STOP("plan-gate", note, "run-1");
+		expect(f.toast).toContain("start a fresh run");
 	});
 });

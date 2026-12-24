@@ -379,8 +379,14 @@ describe("bundled skill contracts", () => {
 		expect(body).toContain('"status": "completed"');
 		expect(body).toContain('"status": "needs_validation"');
 		expect(body).toContain('"status": "needs_revision"');
+		expect(body).toContain('"status": "blocked"');
 		expect(body).toContain("Implementation paused for manual verification at Phase {N}:");
+		expect(body).toContain("Implementation blocked at Phase {N}:");
 		expect(body).toContain('"feedback": null');
+		expect(body).toContain('"manual_items": null');
+		expect(body).toContain('"manual_items": ["{action}"]');
+		expect(body).toContain("Use `blocked` when you cannot continue without the developer.");
+		expect(body).toContain("`manual_items` lists the outstanding developer actions when the status is `blocked`.");
 		expect(body).toContain("Use `failed` for every other terminal failure");
 	});
 
